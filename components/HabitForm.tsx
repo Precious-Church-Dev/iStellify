@@ -6,6 +6,7 @@ import {
   cardIBlock,
   cardWasAbsent,
   displayBlockTime,
+  fixedIBlock,
   logIBlock,
   readIBlock,
   wasOnTime,
@@ -73,7 +74,9 @@ export default function HabitForm({
         Date.parse(r.expires_at) > Date.now(),
     );
   const d = existing?.data || {};
+  const fixed = fixedIBlock(habit);
   const block =
+    fixed ??
     (existing?.status !== 'draft' ? logIBlock(d) : null) ??
     cardIBlock(state.iBlocks || [], habit, date) ??
     cardIBlock(state.iBlocks || [], habit, state.today);
@@ -98,7 +101,7 @@ export default function HabitForm({
     else delete data.completedOnTime;
     if (block) {
       data.plannedTime = block.plannedTime;
-      data.plannedDuration = block.duration;
+      if (block.duration !== null) data.plannedDuration = block.duration;
     }
     if (attachment && (!specialUpload || requiredUpload)) data.attachmentId = attachment;
     if (habit === 'iNote') {
@@ -122,11 +125,15 @@ export default function HabitForm({
       if (!draft && requiredUpload && !data.attachmentId) throw Error(requiredUpload);
       if (!draft && !cardWasAbsent(habit, data)) {
         if (!block) throw Error('Save your iBlock schedule before submitting.');
-        if (
+        if (fixed) {
+          if (typeof data.completedOnTime !== 'boolean')
+            throw Error('Answer Yes or No for iPraise timing.');
+        } else if (
           !readIBlock(data.duration, block.plannedTime) ||
           typeof data.completedOnTime !== 'boolean'
-        )
+        ) {
           throw Error('Enter actual minutes and answer Yes or No for timing.');
+        }
       }
       await act({
         action: 'log',
@@ -612,21 +619,27 @@ export default function HabitForm({
                   <p>Save your completion for this period</p>
                 </div>
                 <div className="form-grid">
+                  {!fixed && (
+                    <label>
+                      iBlock A · Actual minutes
+                      <input
+                        name="duration"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        step={1}
+                        defaultValue={d.duration ?? ''}
+                      />
+                    </label>
+                  )}
                   <label>
-                    iBlock A · Actual minutes
-                    <input
-                      name="duration"
-                      type="number"
-                      min={1}
-                      max={1440}
-                      step={1}
-                      defaultValue={d.duration ?? ''}
-                    />
-                  </label>
-                  <label>
-                    {block
-                      ? 'iBlock B · Did you start at ' + displayBlockTime(block.plannedTime) + '?'
-                      : 'iBlock B · Timing'}
+                    {fixed
+                      ? 'iBlock A · Did you join at or after ' +
+                        displayBlockTime(fixed.plannedTime) +
+                        '?'
+                      : block
+                        ? 'iBlock B · Did you start at ' + displayBlockTime(block.plannedTime) + '?'
+                        : 'iBlock B · Timing'}
                     <select
                       name="completedOnTime"
                       disabled={!block}

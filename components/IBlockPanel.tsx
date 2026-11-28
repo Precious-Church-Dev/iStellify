@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { Clock3 } from 'lucide-react';
 import {
   cardIBlock,
+  displayBlockTime,
+  fixedIBlock,
   iBlockUnlockHabit,
   iBlockWindowOpen,
   type CommitmentBlock,
@@ -27,6 +29,30 @@ export default function IBlockPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const fixed = fixedIBlock(habit);
+  if (fixed) {
+    return (
+      <div className="card-phase">
+        <aside>
+          <Clock3 size={17} />
+          iBlock
+        </aside>
+        <div>
+          <div className="form-grid">
+            <div>
+              <div className="fine-print">iBlock A · Timing</div>
+              <strong>{displayBlockTime(fixed.plannedTime)} onwards</strong>
+            </div>
+            <div>
+              <div className="fine-print">iBlock B · Duration</div>
+              <strong>No set duration</strong>
+            </div>
+          </div>
+          <p className="fine-print">iBlock locked</p>
+        </div>
+      </div>
+    );
+  }
   const day = localClock(clock, state.timezone).day;
   const block = cardIBlock(state.iBlocks || [], habit, day, commitment);
   const requests = state.unlocks.filter(

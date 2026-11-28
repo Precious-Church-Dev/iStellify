@@ -30,6 +30,10 @@ export function readIBlock(duration: unknown, plannedTime: unknown): IBlock | nu
     : null;
 }
 
+export function fixedIBlock(habit: string) {
+  if (habit === 'iPraise') return { duration: null, plannedTime: '08:30' };
+}
+
 export function cardIBlock(
   blocks: SavedIBlock[],
   habit: string,
@@ -37,6 +41,7 @@ export function cardIBlock(
   commitment?: CommitmentBlock,
 ) {
   return (
+    fixedIBlock(habit) ??
     blocks.find((block) => block.habit === habit && block.effectiveDay <= day) ??
     readIBlock(commitment?.duration, commitment?.planned_time)
   );

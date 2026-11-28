@@ -49,6 +49,19 @@ test('iBlock schedules carry over while prior weeks keep their target', () => {
   assert.equal(wasOnTime({ blockDone: false }), undefined);
 });
 
+test('iPraise uses its fixed start and no duration even with an older schedule', () => {
+  const previous = {
+    habit: 'iPraise',
+    effectiveDay: '2026-11-29',
+    duration: 90,
+    plannedTime: '10:00',
+  };
+  assert.deepEqual(cardIBlock([previous], 'iPraise', '2026-12-01'), {
+    duration: null,
+    plannedTime: '08:30',
+  });
+});
+
 test('additional distinct actions earn stars on completed cards', () => {
   assert.equal(
     submissionStars('iRead', {

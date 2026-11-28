@@ -12,6 +12,7 @@ import {
   additionalActions,
   cardIBlock,
   cardWasAbsent,
+  fixedIBlock,
   iBlockUnlockHabit,
   iBlockWindowOpen,
   logIBlock,
@@ -258,6 +259,8 @@ export async function POST(req: Request) {
       const habit = String(b.habit);
       if (builtInCard(habit) && subject.tag === 'StelliKids' && !childCard(habit))
         fail('This activity is not enabled for children in the pilot.', 403);
+      const fixed = fixedIBlock(habit);
+      if (fixed) fail('The iPraise iBlock has a fixed start time.', 403);
       const isRequest = b.action === 'requestIBlockUnlock';
       const block = readIBlock(b.duration, b.plannedTime);
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
@@ -468,12 +471,19 @@ export async function POST(req: Request) {
         const blocks = await loadIBlocks(subject.id, db);
         const configured = cardIBlock(blocks, habit, day, commitment);
         const previousTarget = log?.status !== 'draft' ? logIBlock(log?.data) : null;
+        const fixed = fixedIBlock(habit);
         const block =
-          previousTarget ?? configured ?? cardIBlock(blocks, habit, localToday, commitment);
+          fixed ?? previousTarget ?? configured ?? cardIBlock(blocks, habit, localToday, commitment);
         const absent = cardWasAbsent(habit, data);
         const usesIBlock =
-          Boolean(block) || b.cardVersion === 2 || data.completedOnTime !== undefined;
-        if (!b.draft && !absent && usesIBlock) {
+          Boolean(block && !fixed) || b.cardVersion === 2 || data.completedOnTime !== undefined;
+        if (fixed) {
+          if (!b.draft && !absent && usesIBlock && typeof data.completedOnTime !== 'boolean')
+            fail('Answer Yes or No for iPraise timing.');
+          data.plannedTime = fixed.plannedTime;
+          delete data.plannedDuration;
+          delete data.duration;
+        } else if (!b.draft && !absent && usesIBlock) {
           if (!block) fail('Save your iBlock schedule before submitting the activity.');
           if (
             b.cardVersion === 2 &&
@@ -486,10 +496,10 @@ export async function POST(req: Request) {
             fail('Enter actual minutes and answer Yes or No for timing.');
           data.duration = actual.duration;
         }
-        if (block) {
+        if (block && block.duration !== null) {
           data.plannedTime = block.plannedTime;
           data.plannedDuration = block.duration;
-        } else if (b.cardVersion === 2) {
+        } else if (!fixed && b.cardVersion === 2) {
           delete data.plannedTime;
           delete data.plannedDuration;
         }
