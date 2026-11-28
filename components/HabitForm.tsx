@@ -75,12 +75,12 @@ export default function HabitForm({
     );
   const d = existing?.data || {};
   const fixed = fixedIBlock(habit);
-  const block =
-    fixed ??
-    (existing?.status !== 'draft' ? logIBlock(d) : null) ??
-    cardIBlock(state.iBlocks || [], habit, date) ??
-    cardIBlock(state.iBlocks || [], habit, state.today);
-  const timing = wasOnTime(d);
+  const block = fixed
+    ? null
+    : ((existing?.status !== 'draft' ? logIBlock(d) : null) ??
+      cardIBlock(state.iBlocks || [], habit, date) ??
+      cardIBlock(state.iBlocks || [], habit, state.today));
+  const timing = fixed?.targetEndTime && !d.targetEndTime ? undefined : wasOnTime(d);
   const requiredUpload = attachmentRequirement(habit, { noteMode, answerMode, method });
   const specialUpload = ['iNote', 'iSpeak', 'iTithes'].includes(habit);
   const uploadLabel =
@@ -101,7 +101,7 @@ export default function HabitForm({
     else delete data.completedOnTime;
     if (block) {
       data.plannedTime = block.plannedTime;
-      if (block.duration !== null) data.plannedDuration = block.duration;
+      data.plannedDuration = block.duration;
     }
     if (attachment && (!specialUpload || requiredUpload)) data.attachmentId = attachment;
     if (habit === 'iNote') {
@@ -124,15 +124,16 @@ export default function HabitForm({
     try {
       if (!draft && requiredUpload && !data.attachmentId) throw Error(requiredUpload);
       if (!draft && !cardWasAbsent(habit, data)) {
-        if (!block) throw Error('Save your iBlock schedule before submitting.');
         if (fixed) {
           if (typeof data.completedOnTime !== 'boolean')
-            throw Error('Answer Yes or No for iPraise timing.');
-        } else if (
-          !readIBlock(data.duration, block.plannedTime) ||
-          typeof data.completedOnTime !== 'boolean'
-        ) {
-          throw Error('Enter actual minutes and answer Yes or No for timing.');
+            throw Error('Answer Yes or No for ' + habit + ' timing.');
+        } else {
+          if (!block) throw Error('Save your iBlock schedule before submitting.');
+          if (
+            !readIBlock(data.duration, block.plannedTime) ||
+            typeof data.completedOnTime !== 'boolean'
+          )
+            throw Error('Enter actual minutes and answer Yes or No for timing.');
         }
       }
       await act({
@@ -634,15 +635,13 @@ export default function HabitForm({
                   )}
                   <label>
                     {fixed
-                      ? 'iBlock A · Did you join at or after ' +
-                        displayBlockTime(fixed.plannedTime) +
-                        '?'
+                      ? 'iBlock A · ' + fixed.timingQuestion
                       : block
                         ? 'iBlock B · Did you start at ' + displayBlockTime(block.plannedTime) + '?'
                         : 'iBlock B · Timing'}
                     <select
                       name="completedOnTime"
-                      disabled={!block}
+                      disabled={!fixed && !block}
                       defaultValue={timing === undefined ? '' : timing ? 'yes' : 'no'}
                     >
                       <option value="">Choose Yes or No</option>

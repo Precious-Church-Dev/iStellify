@@ -30,8 +30,28 @@ export function readIBlock(duration: unknown, plannedTime: unknown): IBlock | nu
     : null;
 }
 
-export function fixedIBlock(habit: string) {
-  if (habit === 'iPraise') return { duration: null, plannedTime: '08:30' };
+export function fixedIBlock(habit: string): {
+  timingLabel: string;
+  timingQuestion: string;
+  plannedTime?: string;
+  targetEndTime?: string;
+} | undefined {
+  if (habit === 'iPraise') {
+    const plannedTime = '08:30';
+    const time = displayBlockTime(plannedTime);
+    return {
+      plannedTime,
+      timingLabel: time + ' onwards',
+      timingQuestion: 'Did you join at or after ' + time + '?',
+    };
+  }
+  if (habit === 'iCare') {
+    return {
+      timingLabel: 'After Worship',
+      timingQuestion: 'Did you join Care Group after worship?',
+      targetEndTime: '12:00',
+    };
+  }
 }
 
 export function cardIBlock(
@@ -41,7 +61,6 @@ export function cardIBlock(
   commitment?: CommitmentBlock,
 ) {
   return (
-    fixedIBlock(habit) ??
     blocks.find((block) => block.habit === habit && block.effectiveDay <= day) ??
     readIBlock(commitment?.duration, commitment?.planned_time)
   );

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   cardIBlock,
   displayBlockTime,
+  fixedIBlock,
   iBlockWindowOpen,
   readIBlock,
   submissionStars,
@@ -49,17 +50,13 @@ test('iBlock schedules carry over while prior weeks keep their target', () => {
   assert.equal(wasOnTime({ blockDone: false }), undefined);
 });
 
-test('iPraise uses its fixed start and no duration even with an older schedule', () => {
-  const previous = {
-    habit: 'iPraise',
-    effectiveDay: '2026-11-29',
-    duration: 90,
-    plannedTime: '10:00',
-  };
-  assert.deepEqual(cardIBlock([previous], 'iPraise', '2026-12-01'), {
-    duration: null,
-    plannedTime: '08:30',
-  });
+test('iPraise starts at 8:30 and iCare has an event-relative start and noon end target', () => {
+  assert.equal(fixedIBlock('iPraise')?.plannedTime, '08:30');
+  assert.equal(fixedIBlock('iPraise')?.targetEndTime, undefined);
+  assert.equal(fixedIBlock('iCare')?.timingLabel, 'After Worship');
+  assert.equal(fixedIBlock('iCare')?.plannedTime, undefined);
+  assert.equal(fixedIBlock('iCare')?.targetEndTime, '12:00');
+  assert.equal(fixedIBlock('iRead'), undefined);
 });
 
 test('additional distinct actions earn stars on completed cards', () => {

@@ -259,8 +259,7 @@ export async function POST(req: Request) {
       const habit = String(b.habit);
       if (builtInCard(habit) && subject.tag === 'StelliKids' && !childCard(habit))
         fail('This activity is not enabled for children in the pilot.', 403);
-      const fixed = fixedIBlock(habit);
-      if (fixed) fail('The iPraise iBlock has a fixed start time.', 403);
+      if (fixedIBlock(habit)) fail('The ' + habit + ' iBlock has fixed timing.', 403);
       const isRequest = b.action === 'requestIBlockUnlock';
       const block = readIBlock(b.duration, b.plannedTime);
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
@@ -468,40 +467,43 @@ export async function POST(req: Request) {
         const log = prior.rows[0];
         if (log && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
-        const blocks = await loadIBlocks(subject.id, db);
-        const configured = cardIBlock(blocks, habit, day, commitment);
-        const previousTarget = log?.status !== 'draft' ? logIBlock(log?.data) : null;
         const fixed = fixedIBlock(habit);
-        const block =
-          fixed ?? previousTarget ?? configured ?? cardIBlock(blocks, habit, localToday, commitment);
         const absent = cardWasAbsent(habit, data);
-        const usesIBlock =
-          Boolean(block && !fixed) || b.cardVersion === 2 || data.completedOnTime !== undefined;
+        const hasTiming = b.cardVersion === 2 || data.completedOnTime !== undefined;
         if (fixed) {
-          if (!b.draft && !absent && usesIBlock && typeof data.completedOnTime !== 'boolean')
-            fail('Answer Yes or No for iPraise timing.');
-          data.plannedTime = fixed.plannedTime;
+          if (!b.draft && !absent && hasTiming && typeof data.completedOnTime !== 'boolean')
+            fail('Answer Yes or No for ' + habit + ' timing.');
+          if (fixed.plannedTime) data.plannedTime = fixed.plannedTime;
+          else delete data.plannedTime;
+          if (fixed.targetEndTime) data.targetEndTime = fixed.targetEndTime;
           delete data.plannedDuration;
           delete data.duration;
-        } else if (!b.draft && !absent && usesIBlock) {
-          if (!block) fail('Save your iBlock schedule before submitting the activity.');
-          if (
-            b.cardVersion === 2 &&
-            (data.plannedTime !== block.plannedTime ||
-              Number(data.plannedDuration) !== block.duration)
-          )
-            fail('Your iBlock changed. Reopen the card before submitting.', 409);
-          const actual = readIBlock(data.duration, block.plannedTime);
-          if (!actual || typeof data.completedOnTime !== 'boolean')
-            fail('Enter actual minutes and answer Yes or No for timing.');
-          data.duration = actual.duration;
-        }
-        if (block && block.duration !== null) {
-          data.plannedTime = block.plannedTime;
-          data.plannedDuration = block.duration;
-        } else if (!fixed && b.cardVersion === 2) {
-          delete data.plannedTime;
-          delete data.plannedDuration;
+        } else {
+          const blocks = await loadIBlocks(subject.id, db);
+          const block =
+            (log?.status !== 'draft' ? logIBlock(log?.data) : null) ??
+            cardIBlock(blocks, habit, day, commitment) ??
+            cardIBlock(blocks, habit, localToday, commitment);
+          if (!b.draft && !absent && (block || hasTiming)) {
+            if (!block) fail('Save your iBlock schedule before submitting the activity.');
+            if (
+              b.cardVersion === 2 &&
+              (data.plannedTime !== block.plannedTime ||
+                Number(data.plannedDuration) !== block.duration)
+            )
+              fail('Your iBlock changed. Reopen the card before submitting.', 409);
+            const actual = readIBlock(data.duration, block.plannedTime);
+            if (!actual || typeof data.completedOnTime !== 'boolean')
+              fail('Enter actual minutes and answer Yes or No for timing.');
+            data.duration = actual.duration;
+          }
+          if (block) {
+            data.plannedTime = block.plannedTime;
+            data.plannedDuration = block.duration;
+          } else if (b.cardVersion === 2) {
+            delete data.plannedTime;
+            delete data.plannedDuration;
+          }
         }
         if (absent) {
           delete data.completedOnTime;

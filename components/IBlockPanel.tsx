@@ -41,12 +41,18 @@ export default function IBlockPanel({
           <div className="form-grid">
             <div>
               <div className="fine-print">iBlock A · Timing</div>
-              <strong>{displayBlockTime(fixed.plannedTime)} onwards</strong>
+              <strong>{fixed.timingLabel}</strong>
             </div>
             <div>
               <div className="fine-print">iBlock B · Duration</div>
               <strong>No set duration</strong>
             </div>
+            {fixed.targetEndTime && (
+              <div>
+                <div className="fine-print">Target end</div>
+                <strong>{displayBlockTime(fixed.targetEndTime)}</strong>
+              </div>
+            )}
           </div>
           <p className="fine-print">iBlock locked</p>
         </div>
