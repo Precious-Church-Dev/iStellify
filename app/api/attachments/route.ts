@@ -1,8 +1,15 @@
-import { driveConfigured, saveDriveNotes, driveToken } from '@/lib/drive-storage';
+import {
+  legacyNotesDriveConfigured,
+  saveDriveAttachment,
+  saveDriveNotes,
+  driveToken,
+} from '@/lib/drive-storage';
+import { builtInCard, childCard } from '@/lib/card-block-storage';
+import { uploadDestinationKey } from '@/lib/upload-destinations';
 import { localClock } from '@/lib/cards';
 import { query } from '@/lib/db.mjs';
 import { audit, HttpError, memberships, requireUser, sameOrigin, token } from '@/lib/security';
-import { canReview } from '@/lib/domain';
+import { canFinance, canReview } from '@/lib/domain';
 export async function POST(req: Request) {
   try {
     sameOrigin(req);
@@ -11,7 +18,8 @@ export async function POST(req: Request) {
       throw new HttpError(413, 'Maximum file size is 10 MB.');
     const f = await req.formData(),
       file = f.get('file'),
-      subject = String(f.get('subject') || u.id);
+      subject = String(f.get('subject') || u.id),
+      habit = String(f.get('habit') || '');
     if (subject !== u.id) {
       const g = await query('SELECT 1 FROM guardian_links WHERE guardian_id=$1 AND child_id=$2', [
         u.id,
@@ -19,7 +27,7 @@ export async function POST(req: Request) {
       ]);
       if (!g.rows.length) throw new HttpError(403, 'Guardian access required.');
     }
-    if (!(file instanceof File) || file.size > 10_485_760)
+    if (!(file instanceof File) || file.size === 0 || file.size > 10_485_760)
       throw new HttpError(400, 'Choose an image or PDF under 10 MB.');
     const bytes = Buffer.from(await file.arrayBuffer());
     let mime = '';
@@ -38,50 +46,88 @@ export async function POST(req: Request) {
       "SELECT count(*)::int AS n FROM attachments WHERE owner_id=$1 AND created_at>now()-interval '1 day'",
       [subject],
     );
-    if (Number(recent.rows[0].n) > 20) throw new HttpError(429, 'Daily upload limit reached.');
+    if (Number(recent.rows[0].n) >= 20) throw new HttpError(429, 'Daily upload limit reached.');
     const id = token();
-    let drive: any = null;
-    if (f.get('habit') === 'iNote' && mime.startsWith('image/') && driveConfigured()) {
-      const member = (await query('SELECT pcm,name,timezone FROM members WHERE id=$1', [subject]))
-        .rows[0];
-      const day = localClock(new Date(), member.timezone).day,
-        ext = (
-          {
-            'image/png': 'png',
-            'image/jpeg': 'jpg',
-            'image/webp': 'webp',
-            'image/heic': 'heic',
-          } as any
-        )[mime];
+    const member = (
+      await query('SELECT pcm,name,timezone,tag FROM members WHERE id=$1 AND active=true', [
+        subject,
+      ])
+    ).rows[0];
+    if (!member) throw new HttpError(404, 'Member is unavailable.');
+    if (habit === 'iTithes' && !mime.startsWith('image/'))
+      throw new HttpError(400, 'Choose an image of the digital transaction.');
+    let card = '';
+    if (habit && builtInCard(habit)) {
+      if (member.tag === 'StelliKids' && !childCard(habit))
+        throw new HttpError(403, 'This card is unavailable for children.');
+      card = habit;
+    } else if (habit) {
+      const result = await query(
+        'SELECT id FROM commitments WHERE id=$1 AND member_id=$2 AND archived=false',
+        [habit, subject],
+      );
+      if (!result.rows.length) throw new HttpError(404, 'This card is unavailable.');
+      card = 'StelliLife';
+    }
+    const destination = card
+      ? (await query('SELECT value FROM settings WHERE key=$1', [uploadDestinationKey(card)]))
+          .rows[0]?.value?.folderId
+      : undefined;
+    let drive;
+    if (
+      destination ||
+      (card === 'iNote' && mime.startsWith('image/') && legacyNotesDriveConfigured())
+    ) {
+      const day = localClock(new Date(), member.timezone).day;
+      const ext = (
+        {
+          'image/png': 'png',
+          'image/jpeg': 'jpg',
+          'image/webp': 'webp',
+          'image/heic': 'heic',
+          'application/pdf': 'pdf',
+        } as Record<string, string>
+      )[mime];
       const last = String(member.name)
         .trim()
         .split(/\s+/)
-        .at(-1)!
-        .replace(/[^a-zA-Z0-9_-]/g, '_');
-      drive = await saveDriveNotes(
-        bytes,
-        mime,
-        day + '_' + member.pcm + '_' + last + '_iNote.' + ext,
-        day.slice(0, 4),
-      );
+        .at(-1)
+        ?.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const name =
+        [
+          day,
+          member.pcm,
+          card === 'iNote' ? last : undefined,
+          card,
+          card === 'iNote' ? undefined : id.slice(0, 8),
+        ]
+          .filter(Boolean)
+          .join('_') +
+        '.' +
+        ext;
+      drive = destination
+        ? await saveDriveAttachment(bytes, mime, name, destination)
+        : await saveDriveNotes(bytes, mime, name, day.slice(0, 4));
     }
     if (!drive && file.size > 2_000_000)
       throw new HttpError(
         503,
-        'Files above 2 MB require the church Google Drive integration. Ask your administrator to configure it.',
+        'Files above 2 MB require a configured church Google Drive destination.',
       );
-    await query('INSERT INTO attachments(id,owner_id,name,mime,body) VALUES($1,$2,$3,$4,$5)', [
-      id,
-      subject,
-      file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
-      mime,
-      drive ? Buffer.alloc(0) : bytes,
-    ]);
-    if (drive)
-      await query(
-        'UPDATE attachments SET drive_file_id=$1,drive_file_name=$2,drive_web_view_link=$3 WHERE id=$4',
-        [drive.id, drive.name, drive.webViewLink, id],
-      );
+    await query(
+      'INSERT INTO attachments(id,owner_id,name,mime,body,upload_habit,drive_file_id,drive_file_name,drive_web_view_link) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+      [
+        id,
+        subject,
+        file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
+        mime,
+        drive ? Buffer.alloc(0) : bytes,
+        habit || null,
+        drive?.id ?? null,
+        drive?.name ?? null,
+        drive?.webViewLink ?? null,
+      ],
+    );
     await audit(u.id, 'attachment.upload', id);
     return Response.json({
       id,
@@ -109,14 +155,15 @@ export async function GET(req: Request) {
       u.id,
       a.owner_id,
     ]);
-    if (
-      a.owner_id !== u.id &&
-      !g.rows.length &&
-      (!a.log_id ||
-        !['iNote', 'iSpeak'].includes(String(a.habit)) ||
-        !canReview(u, await memberships(u.id), a as any))
-    )
-      throw new HttpError(403, 'This attachment is private.');
+    if (a.owner_id !== u.id && !g.rows.length) {
+      const scope = a.log_id ? await memberships(u.id) : [];
+      const allowed =
+        a.log_id &&
+        (a.habit === 'iTithes'
+          ? canFinance(u, scope, a as any)
+          : ['iNote', 'iSpeak'].includes(String(a.habit)) && canReview(u, scope, a as any));
+      if (!allowed) throw new HttpError(403, 'This attachment is private.');
+    }
     let body = a.body as Buffer;
     if (a.drive_file_id) {
       const r = await fetch(

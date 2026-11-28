@@ -63,11 +63,11 @@ export default function CommitmentForm({
         </select>
       </label>
       <label>
-        Time
-        <input type="time" name="time" />
+        iBlock B · Scheduled start time
+        <input type="time" name="time" required />
       </label>
       <label>
-        Planned minutes
+        iBlock A · Planned minutes
         <input name="duration" type="number" min={1} max={1440} defaultValue={15} required />
       </label>
       <label className="wide">

@@ -2,9 +2,11 @@ import { createSign } from 'node:crypto';
 import { HttpError } from './security';
 let cached: { token: string; expires: number } | null = null;
 export function driveConfigured() {
-  return Boolean(
-    process.env.GOOGLE_SERVICE_ACCOUNT_JSON && process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID,
-  );
+  return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+}
+
+export function legacyNotesDriveConfigured() {
+  return driveConfigured() && Boolean(process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID);
 }
 export async function driveToken() {
   if (cached && cached.expires > Date.now() + 60000) return cached.token;
@@ -13,15 +15,21 @@ export async function driveToken() {
       503,
       'Church Drive uploads are not configured. Contact your administrator.',
     );
-  const key = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON!),
-    now = Math.floor(Date.now() / 1000),
+  let key;
+  try {
+    key = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON!);
+    if (!key.client_email || !key.private_key) throw Error('Missing credentials');
+  } catch {
+    throw new HttpError(503, 'Church Drive credentials are invalid. Contact your administrator.');
+  }
+  const now = Math.floor(Date.now() / 1000),
     encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
   const unsigned =
     encode({ alg: 'RS256', typ: 'JWT' }) +
     '.' +
     encode({
       iss: key.client_email,
-      scope: 'https://www.googleapis.com/auth/drive.file',
+      scope: 'https://www.googleapis.com/auth/drive',
       aud: 'https://oauth2.googleapis.com/token',
       iat: now,
       exp: now + 3600,
@@ -80,6 +88,41 @@ export async function saveDriveNotes(bytes: Buffer, mime: string, name: string, 
     if (!made.ok) throw new HttpError(503, 'Unable to create the yearly notes folder.');
     folder = (await made.json()).id;
   }
+  return saveDriveAttachment(bytes, mime, name, folder);
+}
+
+export async function validateDriveFolder(folder: string) {
+  const result = await fetch(
+    'https://www.googleapis.com/drive/v3/files/' +
+      encodeURIComponent(folder) +
+      '?' +
+      new URLSearchParams({
+        supportsAllDrives: 'true',
+        fields: 'mimeType,driveId,trashed,capabilities(canAddChildren)',
+      }),
+    {
+      headers: { Authorization: 'Bearer ' + (await driveToken()) },
+      signal: AbortSignal.timeout(10000),
+    },
+  );
+  if (!result.ok)
+    throw new HttpError(400, 'The iStellify service account cannot access this Drive folder.');
+  const metadata = await result.json();
+  if (metadata.mimeType !== 'application/vnd.google-apps.folder' || metadata.trashed)
+    throw new HttpError(400, 'Choose an active Google Drive folder.');
+  if (!metadata.driveId)
+    throw new HttpError(400, 'Use a folder in a Google Workspace Shared drive.');
+  if (!metadata.capabilities?.canAddChildren)
+    throw new HttpError(400, 'The service account needs permission to upload to this folder.');
+}
+
+export async function saveDriveAttachment(
+  bytes: Buffer,
+  mime: string,
+  name: string,
+  folder: string,
+) {
+  const headers = { Authorization: 'Bearer ' + (await driveToken()) };
   const begin = await fetch(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',
     {

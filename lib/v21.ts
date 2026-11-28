@@ -1,4 +1,5 @@
 import { query, transaction } from './db.mjs';
+import { iBlockUnlockLabel } from './card-blocks';
 import { audit, HttpError, memberships, token } from './security';
 import { cardPeriod, localClock, submissionOpen, validTimezone, LIFE_CARDS } from './cards';
 import { DAILY, WEEKLY, MONTHLY, validDay } from './domain';
@@ -34,8 +35,8 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     [subject.id, from, until],
   );
   const candidates = await rows(
-    `SELECT r.*,m.name,m.pcm FROM unlock_requests r JOIN members m ON m.id=r.member_id WHERE r.member_id=$1 OR $2::boolean OR EXISTS(SELECT 1 FROM memberships a JOIN memberships t ON t.group_id=a.group_id WHERE a.member_id=$1 AND t.member_id=r.member_id AND a.roles && ARRAY['servant','captain']::text[]) ORDER BY r.created_at DESC LIMIT 200`,
-    [u.id, u.roles.some((r: string) => ['admin', 'pastor'].includes(r))],
+    `SELECT r.*,m.name,m.pcm FROM unlock_requests r JOIN members m ON m.id=r.member_id WHERE r.member_id=$1 OR r.member_id=$3 OR $2::boolean OR EXISTS(SELECT 1 FROM memberships a JOIN memberships t ON t.group_id=a.group_id WHERE a.member_id=$1 AND t.member_id=r.member_id AND a.roles && ARRAY['servant','captain']::text[]) ORDER BY r.created_at DESC LIMIT 200`,
+    [u.id, u.roles.some((r: string) => ['admin', 'pastor'].includes(r)), subject.id],
   );
   const unlocks = candidates.map((r) => ({
     ...r,
@@ -388,7 +389,7 @@ export async function v21Action(
         [
           token(),
           r.member_id,
-          `${r.habit} unlock ${b.decision}. ${b.decision === 'approved' ? 'Submit within 24 hours; the exception is used on submission.' : ''}`,
+          `${iBlockUnlockLabel(r.habit)} unlock ${b.decision}. ${b.decision === 'approved' ? 'Use this one-time exception within 24 hours.' : ''}`,
           today,
         ],
       );

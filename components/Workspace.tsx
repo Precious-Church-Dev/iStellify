@@ -2,6 +2,7 @@
 import WeeklyCard from './WeeklyCard';
 import Profile from './Profile';
 import RosterGenderImport from './RosterGenderImport';
+import UploadSettings from './UploadSettings';
 import CommitmentForm from './CommitmentForm';
 import Baptism from './Baptism';
 import { Coach, ChurchCalendar, ReviewDashboard, UnlockQueue, NudgePanel } from './Updates';
@@ -708,8 +709,8 @@ export default function Workspace() {
               <section className="panel">
                 <h2>Make a personal commitment</h2>
                 <p className="muted">
-                  Choose a habit you want to build. Its schedule stays locked through its commitment
-                  window.
+                  Choose a habit and set its planned minutes and start time. You can adjust iBlock
+                  on Sundays from 1:00 to 3:00 PM.
                 </p>
                 <CommitmentForm subject={s.subject.id} act={act} />
               </section>
@@ -940,17 +941,28 @@ export default function Workspace() {
           {view === 'admin' && s.admin && (
             <>
               <div className="tabs">
-                {['members', 'testing', 'import', 'groups', 'guardians', 'exceptions', 'audit'].map(
-                  (t) => (
-                    <button
-                      key={t}
-                      className={adminTab === t ? 'selected' : ''}
-                      onClick={() => setAdminTab(t)}
-                    >
-                      {t === 'import' ? 'Roster import' : t[0].toUpperCase() + t.slice(1)}
-                    </button>
-                  ),
-                )}
+                {[
+                  'members',
+                  'testing',
+                  'import',
+                  'uploads',
+                  'groups',
+                  'guardians',
+                  'exceptions',
+                  'audit',
+                ].map((t) => (
+                  <button
+                    key={t}
+                    className={adminTab === t ? 'selected' : ''}
+                    onClick={() => setAdminTab(t)}
+                  >
+                    {t === 'import'
+                      ? 'Roster import'
+                      : t === 'uploads'
+                        ? 'Upload destinations'
+                        : t[0].toUpperCase() + t.slice(1)}
+                  </button>
+                ))}
               </div>
               {adminTab === 'testing' && (
                 <section className="panel">
@@ -1019,6 +1031,13 @@ export default function Workspace() {
                     </label>
                   </SimpleForm>
                 </section>
+              )}
+              {adminTab === 'uploads' && (
+                <UploadSettings
+                  saved={s.admin.uploadDestinations}
+                  driveReady={s.admin.driveReady}
+                  act={act}
+                />
               )}
               {adminTab === 'exceptions' && (
                 <section className="panel">

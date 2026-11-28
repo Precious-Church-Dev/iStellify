@@ -1,11 +1,28 @@
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
+import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
+import {
+  attachmentRequirement,
+  parseDriveFolder,
+  UPLOAD_CARDS,
+  uploadDestinationKey,
+} from '@/lib/upload-destinations';
+import { builtInCard, childCard, loadIBlocks } from '@/lib/card-block-storage';
+import {
+  additionalActions,
+  cardIBlock,
+  cardWasAbsent,
+  iBlockUnlockHabit,
+  iBlockWindowOpen,
+  logIBlock,
+  readIBlock,
+  submissionStars,
+} from '@/lib/card-blocks';
 import {
   cardPeriod,
   localClock,
   submissionOpen,
   reviewOpen,
-  fragments,
   READ_TYPES,
   scheduled,
 } from '@/lib/cards';
@@ -94,21 +111,25 @@ export async function GET(req: Request) {
     );
     const review = all
       .filter((l) => canReview(user, scope, l))
-      .map((l) =>
-        DAILY.includes(l.habit)
+      .map((l) => {
+        const { journal, extraActions, ...reviewData } = l.data;
+        return DAILY.includes(l.habit)
           ? {
               ...l,
               data: {
                 type: l.data.type,
                 duration: l.data.duration,
+                completedOnTime: l.data.completedOnTime,
+                plannedTime: l.data.plannedTime,
+                plannedDuration: l.data.plannedDuration,
                 morning: l.data.morning,
                 adhoc: l.data.adhoc,
                 evening: l.data.evening,
                 privacy: 'Private journal content is hidden. Review completion metadata only.',
               },
             }
-          : l,
-      );
+          : { ...l, data: reviewData };
+      });
     const peers = await run(
       `SELECT DISTINCT m.id,m.name,m.nickname,m.pcm,g.id AS group_id,g.name AS group_name,g.kind,
  (SELECT count(*)::int FROM logs l WHERE l.member_id=m.id AND l.period=$2 AND l.status<>'draft' AND l.habit IN ('iRead','iPray')) AS daily_count
@@ -164,8 +185,24 @@ export async function GET(req: Request) {
       notifications: notes,
       children,
       commitments,
+      iBlocks: await loadIBlocks(subject.id),
       question,
-      admin,
+      admin: admin
+        ? {
+            ...admin,
+            driveReady: driveConfigured(),
+            uploadDestinations: Object.fromEntries(
+              (
+                await run('SELECT key,value FROM settings WHERE key=ANY($1::text[])', [
+                  UPLOAD_CARDS.map(uploadDestinationKey),
+                ])
+              ).map(({ key, value }) => [
+                key.slice(uploadDestinationKey('').length),
+                value.folderId,
+              ]),
+            ),
+          }
+        : null,
       finance,
       roleScope: scope,
       ...memberState,
@@ -193,23 +230,114 @@ export async function POST(req: Request) {
       (await run('SELECT timezone FROM members WHERE id=$1', [subject.id]))[0]?.timezone ||
       'Asia/Manila';
     const localToday = localClock(new Date(), zone).day;
+    if (b.action === 'uploadDestination') {
+      if (!isAdmin(u)) fail('Administrator access required.', 403);
+      if (!UPLOAD_CARDS.includes(b.card)) fail('Choose a supported upload card.');
+      if (typeof b.link !== 'string' || b.link.length > 1000)
+        fail('Enter a valid Drive folder link.');
+      const link = b.link.trim();
+      const folderId = link ? parseDriveFolder(link) : undefined;
+      if (link && !folderId) fail('Enter a Google Drive folder link.');
+      if (folderId && driveConfigured()) await validateDriveFolder(folderId);
+      const key = uploadDestinationKey(b.card);
+      await transaction(async (db: any) => {
+        if (folderId) {
+          await db.query(
+            'INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            [key, JSON.stringify({ folderId })],
+          );
+        } else await db.query('DELETE FROM settings WHERE key=$1', [key]);
+        await audit(u.id, 'upload.destination', b.card, { configured: Boolean(folderId) }, db);
+      });
+      return Response.json({
+        ok: true,
+        message: folderId ? 'Upload destination saved.' : 'Default storage restored.',
+      });
+    }
+    if (b.action === 'saveIBlock' || b.action === 'requestIBlockUnlock') {
+      const habit = String(b.habit);
+      if (builtInCard(habit) && subject.tag === 'StelliKids' && !childCard(habit))
+        fail('This activity is not enabled for children in the pilot.', 403);
+      const isRequest = b.action === 'requestIBlockUnlock';
+      const block = readIBlock(b.duration, b.plannedTime);
+      const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+      if (isRequest && (!reason || reason.length > 4000))
+        fail('Explain why the iBlock needs to change (maximum 4,000 characters).');
+      if (!isRequest && !block) fail('Enter 1 to 1440 planned minutes and a valid start time.');
+
+      await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        const commitment = !builtInCard(habit)
+          ? (
+              await db.query(
+                'SELECT duration,planned_time FROM commitments WHERE id=$1 AND member_id=$2 AND archived=false',
+                [habit, subject.id],
+              )
+            ).rows[0]
+          : undefined;
+        if (!builtInCard(habit) && !commitment) fail('Habit is unavailable.', 404);
+        const now = new Date();
+        const day = localClock(now, zone).day;
+        const prior = cardIBlock(await loadIBlocks(subject.id, db), habit, day, commitment);
+        const canEdit = !prior || iBlockWindowOpen(now, zone);
+        const unlockHabit = iBlockUnlockHabit(habit);
+        if (isRequest) {
+          if (canEdit) fail('This iBlock is already editable.', 409);
+          const active = await db.query(
+            "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND (status='pending' OR (status='approved' AND expires_at>now()))",
+            [subject.id, unlockHabit],
+          );
+          if (active.rows.length) fail('An iBlock unlock is already pending or approved.', 409);
+          await db.query(
+            'INSERT INTO unlock_requests(id,member_id,habit,period,reason) VALUES($1,$2,$3,$4,$5)',
+            [token(), subject.id, unlockHabit, weekStart(day), reason],
+          );
+          await audit(u.id, 'iblock.unlock.request', subject.id, { habit }, db);
+          return;
+        }
+        if (!block) fail('Enter 1 to 1440 planned minutes and a valid start time.');
+        if (prior?.duration === block.duration && prior.plannedTime === block.plannedTime) return;
+        const grace = (
+          await db.query(
+            "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND status='approved' AND expires_at>now() ORDER BY reviewed_at DESC LIMIT 1 FOR UPDATE",
+            [subject.id, unlockHabit],
+          )
+        ).rows[0];
+        if (!canEdit && !grace)
+          fail('iBlock is locked. Edit on Sunday from 1:00–3:00 PM or request an unlock.', 403);
+        await db.query(
+          'INSERT INTO card_iblocks(member_id,habit,effective_day,duration,planned_time) VALUES($1,$2,$3,$4,$5) ON CONFLICT(member_id,habit,effective_day) DO UPDATE SET duration=excluded.duration,planned_time=excluded.planned_time',
+          [subject.id, habit, day, block.duration, block.plannedTime],
+        );
+        if (grace)
+          await db.query("UPDATE unlock_requests SET status='used' WHERE id=$1", [grace.id]);
+        await audit(u.id, 'iblock.save', subject.id, { habit, effectiveDay: day }, db);
+      });
+      return Response.json({
+        ok: true,
+        message: isRequest ? 'iBlock unlock requested.' : 'iBlock schedule saved.',
+      });
+    }
     if (b.action === 'log') {
       const habit = String(b.habit),
         day = String(b.date || localToday),
         data = b.data || {};
+      if (typeof data !== 'object' || Array.isArray(data)) fail('Enter valid card details.');
       if (!validDay(day) || day > localToday) fail('Choose today or an earlier date.');
       let frequency = DAILY.includes(habit)
         ? 'daily'
         : MONTHLY.includes(habit)
           ? 'monthly'
           : 'weekly';
-      if (!DAILY.concat(WEEKLY, MONTHLY).includes(habit)) {
+      let commitment: any;
+      if (!builtInCard(habit)) {
         const c = await run(
           'SELECT c.*,c.start_date::text AS start_date FROM commitments c WHERE c.id=$1 AND c.member_id=$2 AND c.archived=false',
           [habit, subject.id],
         );
         if (!c.length) fail('Habit is unavailable.');
-        frequency = c[0].frequency;
+        commitment = c[0];
+        frequency = commitment.frequency;
         if (!scheduled(day, frequency, c[0].schedule))
           fail('This habit is not scheduled for this day or period.');
         if (
@@ -229,13 +357,14 @@ export async function POST(req: Request) {
       )[0];
       if (!submissionOpen(habit, period, new Date(), zone, frequency) && !grace)
         fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
-      if (
-        subject.tag === 'StelliKids' &&
-        !['iRead', 'iPray', 'iPraise', 'iNote', 'iTithes'].includes(habit) &&
-        DAILY.concat(WEEKLY, MONTHLY).includes(habit)
-      )
+      if (subject.tag === 'StelliKids' && !childCard(habit) && builtInCard(habit))
         fail('This activity is not enabled for children in the pilot.');
       if (!b.draft) {
+        if (habit === 'iRead' && Array.isArray(data.activities)) {
+          data.activities = READ_TYPES.filter((action) => data.activities.includes(action));
+          if (!data.activities.length && READ_TYPES.includes(String(data.type)))
+            data.activities = [data.type];
+        }
         if (
           habit === 'iRead' &&
           (!(
@@ -257,19 +386,28 @@ export async function POST(req: Request) {
           (!['Yes', 'No'].includes(data.attendance) || (data.attendance === 'No' && !data.reason))
         )
           fail('Select attendance and a reason when absent.');
+        const requiredAttachment = attachmentRequirement(habit, data);
+        if (requiredAttachment && (typeof data.attachmentId !== 'string' || !data.attachmentId))
+          fail(requiredAttachment);
         if (
           habit === 'iNote' &&
+          data.noteMode !== 'written' &&
           !String(data.notes || '').trim() &&
-          !data.attachmentId &&
-          !Object.entries(data).some(([k, v]) => /^bsf\d+$/.test(k) && String(v || '').trim())
+          !(data.noteMode === undefined && data.attachmentId) &&
+          !Object.entries(data).some(
+            ([key, value]) => /^bsf\d+$/.test(key) && String(value || '').trim(),
+          )
         )
-          fail('Add notes or a handwritten notes attachment.');
-        if (habit === 'iSpeak' && !String(data.answer || '').trim() && !data.attachmentId)
-          fail('Add your answer or an attachment.');
+          fail('Add your digital notes before submitting.');
+        if (
+          habit === 'iSpeak' &&
+          data.answerMode !== 'written' &&
+          !String(data.answer || '').trim() &&
+          !(data.answerMode === undefined && data.attachmentId)
+        )
+          fail('Add your digital answer before submitting.');
         if (habit === 'iSpeak') {
-          const q = await run('SELECT value FROM settings WHERE key=$1', [
-            'question:' + weekStart(day),
-          ]);
+          const q = await run('SELECT value FROM settings WHERE key=$1', ['question:' + period]);
           if (!q.length) fail('A leader has not published this week’s question yet.');
           data.question = q[0].value;
         }
@@ -297,7 +435,9 @@ export async function POST(req: Request) {
         )
           fail('Confirm completion and enter actual minutes.');
       }
-      if (data.notes?.length > 12000 || data.answer?.length > 12000)
+      if (typeof data.extraActions === 'string' && data.extraActions.length > 1000)
+        fail('Keep additional actions under 1,000 characters.');
+      if (data.notes?.length > 12000 || data.answer?.length > 12000 || data.journal?.length > 12000)
         fail('Please keep notes under 12,000 characters.');
       const groups = await memberships(subject.id);
       const groupsForHabit = groups.filter((s) =>
@@ -308,6 +448,7 @@ export async function POST(req: Request) {
             : s.kind === 'care',
       );
       await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
         if (grace) {
           const g = (
             await db.query(
@@ -317,13 +458,6 @@ export async function POST(req: Request) {
           ).rows[0];
           if (!g) fail('This unlock has expired or was already used.', 409);
         }
-        if (data.attachmentId) {
-          const a = await db.query('SELECT id FROM attachments WHERE id=$1 AND owner_id=$2', [
-            data.attachmentId,
-            subject.id,
-          ]);
-          if (!a.rows.length) fail('Attachment is unavailable.');
-        }
         const prior = await db.query(
           'SELECT * FROM logs WHERE member_id=$1 AND habit=$2 AND period=$3 FOR UPDATE',
           [subject.id, habit, period],
@@ -331,7 +465,69 @@ export async function POST(req: Request) {
         const log = prior.rows[0];
         if (log && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
+        const blocks = await loadIBlocks(subject.id, db);
+        const configured = cardIBlock(blocks, habit, day, commitment);
+        const previousTarget = log?.status !== 'draft' ? logIBlock(log?.data) : null;
+        const block =
+          previousTarget ?? configured ?? cardIBlock(blocks, habit, localToday, commitment);
+        const absent = cardWasAbsent(habit, data);
+        const usesIBlock =
+          Boolean(block) || b.cardVersion === 2 || data.completedOnTime !== undefined;
+        if (!b.draft && !absent && usesIBlock) {
+          if (!block) fail('Save your iBlock schedule before submitting the activity.');
+          if (
+            b.cardVersion === 2 &&
+            (data.plannedTime !== block.plannedTime ||
+              Number(data.plannedDuration) !== block.duration)
+          )
+            fail('Your iBlock changed. Reopen the card before submitting.', 409);
+          const actual = readIBlock(data.duration, block.plannedTime);
+          if (!actual || typeof data.completedOnTime !== 'boolean')
+            fail('Enter actual minutes and answer Yes or No for timing.');
+          data.duration = actual.duration;
+        }
+        if (block) {
+          data.plannedTime = block.plannedTime;
+          data.plannedDuration = block.duration;
+        } else if (b.cardVersion === 2) {
+          delete data.plannedTime;
+          delete data.plannedDuration;
+        }
+        if (absent) {
+          delete data.completedOnTime;
+          delete data.duration;
+        }
+        if (data.extraActions !== undefined)
+          data.extraActions = additionalActions(data.extraActions).join('\n');
         const id = log?.id || token();
+        if (data.attachmentId) {
+          const attachment = (
+            await db.query(
+              'SELECT log_id,upload_habit,mime FROM attachments WHERE id=$1 AND owner_id=$2 FOR UPDATE',
+              [data.attachmentId, subject.id],
+            )
+          ).rows[0];
+          if (
+            !attachment ||
+            (attachment.log_id && attachment.log_id !== id) ||
+            (attachment.upload_habit && attachment.upload_habit !== habit)
+          )
+            fail('Attachment is unavailable for this card.');
+          if (
+            !b.draft &&
+            attachmentRequirement(habit, data) &&
+            attachment.upload_habit !== habit &&
+            attachment.log_id !== id
+          )
+            fail('Upload the required file from this card.');
+          if (
+            !b.draft &&
+            habit === 'iTithes' &&
+            attachmentRequirement(habit, data) &&
+            !attachment.mime.startsWith('image/')
+          )
+            fail('Upload an image of the digital transaction.');
+        }
         if (log) {
           await db.query(
             'INSERT INTO log_versions(id,log_id,version,data,status,actor_id) VALUES($1,$2,$3,$4,$5,$6)',
@@ -369,7 +565,7 @@ export async function POST(req: Request) {
             ],
           );
         if (!b.draft) {
-          const points = fragments(habit, data);
+          const points = submissionStars(habit, data);
           await db.query(
             'INSERT INTO fragment_credits(log_id,member_id,points) VALUES($1,$2,$3) ON CONFLICT(log_id) DO UPDATE SET points=excluded.points',
             [id, subject.id, points],
@@ -459,6 +655,8 @@ export async function POST(req: Request) {
       const duration = Number(b.duration);
       if (!Number.isInteger(duration) || duration < 1 || duration > 1440)
         fail('Duration must be 1 to 1440 minutes.');
+      const time = String(b.time || '');
+      if (time && !readIBlock(duration, time)) fail('Choose a valid start time.');
       const schedule = b.schedule || {};
       if (
         schedule.slots &&
@@ -479,7 +677,7 @@ export async function POST(req: Request) {
           subject.id,
           name,
           b.frequency,
-          String(b.time || '').slice(0, 5),
+          time,
           duration,
           String(b.plan || '').slice(0, 2000),
           today,

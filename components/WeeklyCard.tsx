@@ -11,6 +11,16 @@ import {
   scheduled,
 } from '@/lib/cards';
 import { weekStart } from '@/lib/domain';
+import IBlockPanel from './IBlockPanel';
+import CardAttachment from './CardAttachment';
+import {
+  cardIBlock,
+  displayBlockTime,
+  logIBlock,
+  readIBlock,
+  submissionStars,
+  wasOnTime,
+} from '@/lib/card-blocks';
 
 export default function WeeklyCard({
   habit,
@@ -38,6 +48,7 @@ export default function WeeklyCard({
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false),
+    [uploading, setUploading] = useState(false),
     [clock, setClock] = useState(new Date());
   const [unlock, setUnlock] = useState(false),
     [reason, setReason] = useState('');
@@ -95,6 +106,14 @@ export default function WeeklyCard({
   const existing = (day: string) =>
     logs.find((l: any) => l.habit === habit && l.period === keyFor(day));
   const values = (day: string) => drafts[day] || existing(day)?.data || {};
+  const blockFor = (day: string) => {
+    const saved = existing(day);
+    return (
+      (saved?.status !== 'draft' ? logIBlock(saved?.data) : null) ??
+      cardIBlock(state.iBlocks || [], habit, day, commitment) ??
+      cardIBlock(state.iBlocks || [], habit, state.today, commitment)
+    );
+  };
   const grace = (day: string) =>
     state.unlocks?.find(
       (r: any) =>
@@ -161,8 +180,20 @@ export default function WeeklyCard({
     try {
       const d = { ...values(selected) };
       if (habit === 'iRead') d.type = d.activities?.[0] || d.type;
+      const block = blockFor(selected);
+      if (!draft) {
+        if (!fragments(habit, d)) throw Error('Select at least one completed iAct.');
+        if (!block) throw Error('Save your iBlock schedule before submitting.');
+        if (!readIBlock(d.duration, block.plannedTime) || typeof d.completedOnTime !== 'boolean')
+          throw Error('Enter actual minutes and answer Yes or No for timing.');
+      }
+      if (block) {
+        d.plannedTime = block.plannedTime;
+        d.plannedDuration = block.duration;
+      }
       await act({
         action: 'log',
+        cardVersion: 2,
         habit,
         subject: state.subject.id,
         date: selected,
@@ -185,15 +216,20 @@ export default function WeeklyCard({
       setBusy(false);
     }
   }
+  const timingText = (data: Record<string, unknown>) => {
+    const onTime = wasOnTime(data);
+    return onTime === undefined ? '' : onTime ? 'Yes' : 'No';
+  };
   function report() {
     const rows = [
-      ['StelliCard', 'Date', 'Status', ...labels, 'Actual minutes'],
+      ['StelliCard', 'Date', 'Status', ...labels, 'Actual minutes', 'On time'],
       ...days.map((day) => [
         title || habit,
         day,
         existing(day)?.status || (day < state.today ? 'No Submission / Absent' : 'Pending'),
         ...labels.map((l) => (checked(day, l) ? 1 : 0)),
-        values(day).duration || 0,
+        existing(day)?.data.duration ?? '',
+        timingText(existing(day)?.data || {}),
       ]),
     ];
     const csv = rows
@@ -215,7 +251,10 @@ export default function WeeklyCard({
     a.click();
     URL.revokeObjectURL(url);
   }
-  const total = days.reduce((sum, d) => sum + fragments(habit, values(d)), 0);
+  const total = days.reduce((sum, day) => {
+    const log = existing(day);
+    return sum + (log && log.status !== 'draft' ? submissionStars(habit, log.data) : 0);
+  }, 0);
   const active = values(selected),
     editable = open(selected);
   return (
@@ -254,42 +293,7 @@ export default function WeeklyCard({
             Report Generator
           </button>
         </div>
-        <div className="card-phase">
-          <aside>
-            <span>◷</span>iBlock
-          </aside>
-          <div>
-            <div className="habit-description">
-              {habit === 'iRead'
-                ? 'I Read, Listen, Watch Spiritual and Personal Material for my Spiritual and Personal Growth on Daily Basis.'
-                : habit === 'iPray'
-                  ? 'I Pray daily, in the morning, (adhoc - eating and safety travel) and at night.'
-                  : commitment?.plan || 'Make a daily commitment to your personal growth.'}
-            </div>
-            <div className="form-grid">
-              <label>
-                Target time
-                <input
-                  type="time"
-                  value={active.plannedTime || ''}
-                  disabled={!editable}
-                  onChange={(e) => update(selected, 'plannedTime', e.target.value)}
-                />
-              </label>
-              <label>
-                Planned duration (minutes)
-                <input
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={active.plannedDuration || 15}
-                  disabled={!editable}
-                  onChange={(e) => update(selected, 'plannedDuration', e.target.value)}
-                />
-              </label>
-            </div>
-          </div>
-        </div>
+        <IBlockPanel habit={habit} state={state} clock={clock} act={act} commitment={commitment} />
         <div className="card-phase">
           <aside>
             <span>✦</span>iAct
@@ -382,24 +386,40 @@ export default function WeeklyCard({
               <table className="weekly-matrix">
                 <tbody>
                   <tr>
-                    <th>iBlock Done</th>
-                    {days.map((day) => (
-                      <td key={day}>
-                        <button
-                          className={'yes-no ' + (values(day).blockDone ? 'yes' : '')}
-                          aria-label={`iBlock Done ${day}`}
-                          aria-pressed={Boolean(values(day).blockDone)}
-                          disabled={!open(day)}
-                          onClick={() => update(day, 'blockDone', !values(day).blockDone)}
-                        >
-                          {values(day).blockDone ? 'Yes' : 'No'}
-                        </button>
-                      </td>
-                    ))}
-                    <td>{days.filter((d) => values(d).blockDone).length}</td>
+                    <th>iBlock B · On time?</th>
+                    {days.map((day) => {
+                      const block = blockFor(day);
+                      const plannedTime = block && displayBlockTime(block.plannedTime);
+                      return (
+                        <td key={day}>
+                          <select
+                            aria-label={
+                              plannedTime
+                                ? 'Did you start at ' + plannedTime + ' on ' + day + '?'
+                                : 'On time for ' + day
+                            }
+                            value={timingText(values(day))}
+                            disabled={!open(day) || !block}
+                            onChange={(e) =>
+                              update(
+                                day,
+                                'completedOnTime',
+                                e.target.value ? e.target.value === 'Yes' : undefined,
+                              )
+                            }
+                          >
+                            <option value="">—</option>
+                            <option>Yes</option>
+                            <option>No</option>
+                          </select>
+                          {plannedTime && <small>{plannedTime}</small>}
+                        </td>
+                      );
+                    })}
+                    <td>{days.filter((day) => wasOnTime(values(day)) === true).length}</td>
                   </tr>
                   <tr>
-                    <th>Actual minutes</th>
+                    <th>iBlock A · Actual minutes</th>
                     {days.map((day) => (
                       <td key={day}>
                         <input
@@ -419,7 +439,17 @@ export default function WeeklyCard({
               </table>
             </div>
             <label>
-              {habit === 'iRead' ? 'Devotional Journal' : 'Reflection'} · {selected} · private
+              Additional iAct actions · one per line
+              <textarea
+                rows={2}
+                maxLength={1000}
+                value={active.extraActions || ''}
+                disabled={!editable}
+                onChange={(e) => update(selected, 'extraActions', e.target.value)}
+              />
+            </label>
+            <label>
+              {habit === 'iRead' ? 'Devotional Journal' : 'Journal'} · {selected} · private
               <textarea
                 rows={3}
                 maxLength={12000}
@@ -428,6 +458,19 @@ export default function WeeklyCard({
                 onChange={(e) => update(selected, 'notes', e.target.value)}
               />
             </label>
+            <CardAttachment
+              habit={habit}
+              subject={state.subject.id}
+              disabled={!editable || busy}
+              attachment={active.attachmentId}
+              onUploading={setUploading}
+              onChange={(value) =>
+                setDrafts((prior) => ({
+                  ...prior,
+                  [selected]: { ...values(selected), ...prior[selected], attachmentId: value },
+                }))
+              }
+            />
             <p className="fine-print">
               {state.timezone} · Daily habits open only for today; weekly and monthly habits open
               for their current period. Past periods without a log show No Submission / Absent.
@@ -457,14 +500,14 @@ export default function WeeklyCard({
           </button>
           <button
             className="button secondary"
-            disabled={busy || !editable}
+            disabled={busy || uploading || !editable}
             onClick={() => submit(true)}
           >
             Save draft
           </button>
           <button
             className="button primary"
-            disabled={busy || !editable}
+            disabled={busy || uploading || !editable}
             onClick={() => submit(false)}
           >
             {busy ? 'Saving…' : `Submit ${selected}`}

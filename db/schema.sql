@@ -80,3 +80,12 @@ CREATE TABLE IF NOT EXISTS pastoral_requests (
  id TEXT PRIMARY KEY,member_id TEXT NOT NULL REFERENCES members(id),period TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('prayer','counsel','review')),
  recipient_id TEXT REFERENCES members(id),data JSONB NOT NULL DEFAULT '{}',status TEXT NOT NULL DEFAULT 'open',created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS card_iblocks (
+ member_id TEXT NOT NULL REFERENCES members(id),
+ habit TEXT NOT NULL,
+ effective_day DATE NOT NULL,
+ duration INTEGER NOT NULL CHECK(duration BETWEEN 1 AND 1440),
+ planned_time TEXT NOT NULL CHECK(planned_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+ PRIMARY KEY(member_id,habit,effective_day)
+);
+ALTER TABLE attachments ADD COLUMN IF NOT EXISTS upload_habit TEXT;

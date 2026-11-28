@@ -1,4 +1,5 @@
 'use client';
+import { iBlockUnlockLabel } from '@/lib/card-blocks';
 import { useEffect, useState } from 'react';
 import { weekStart } from '@/lib/domain';
 import {
@@ -237,7 +238,7 @@ export function UnlockQueue({ state, act }: { state: any; act: (b: any) => Promi
             {r.name} · {r.pcm}
           </h3>
           <p>
-            {r.habit} · {r.period}
+            {iBlockUnlockLabel(r.habit)} · {r.period}
           </p>
           <p>{r.reason}</p>
           <div className="inline-actions">

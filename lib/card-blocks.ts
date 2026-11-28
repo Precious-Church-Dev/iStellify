@@ -1,0 +1,108 @@
+import { fragments, localClock, PRAYER_TYPES, READ_TYPES } from './cards.ts';
+import { DAILY, MONTHLY, WEEKLY } from './domain.ts';
+
+export type IBlock = { duration: number; plannedTime: string };
+export type SavedIBlock = IBlock & { habit: string; effectiveDay: string };
+export type CommitmentBlock = { duration: number; planned_time?: string };
+
+export function iBlockWindowOpen(now: Date, zone: string) {
+  const { weekday, minutes } = localClock(now, zone);
+  return weekday === 0 && minutes >= 13 * 60 && minutes < 15 * 60;
+}
+
+export function iBlockUnlockHabit(habit: string) {
+  return 'iblock:' + habit;
+}
+
+export function iBlockUnlockLabel(habit: string) {
+  return habit.startsWith('iblock:') ? habit.slice(7) + ' iBlock schedule' : habit;
+}
+
+export function readIBlock(duration: unknown, plannedTime: unknown): IBlock | null {
+  const minutes = Number(duration);
+  return (typeof duration === 'number' || typeof duration === 'string') &&
+    Number.isInteger(minutes) &&
+    minutes >= 1 &&
+    minutes <= 1440 &&
+    typeof plannedTime === 'string' &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(plannedTime)
+    ? { duration: minutes, plannedTime }
+    : null;
+}
+
+export function cardIBlock(
+  blocks: SavedIBlock[],
+  habit: string,
+  day: string,
+  commitment?: CommitmentBlock,
+) {
+  return (
+    blocks.find((block) => block.habit === habit && block.effectiveDay <= day) ??
+    readIBlock(commitment?.duration, commitment?.planned_time)
+  );
+}
+
+export function logIBlock(data: Record<string, unknown> | undefined) {
+  return readIBlock(data?.plannedDuration, data?.plannedTime);
+}
+
+export function wasOnTime(data: Record<string, unknown>): boolean | undefined {
+  return typeof data.completedOnTime === 'boolean'
+    ? data.completedOnTime
+    : data.blockDone === true
+      ? true
+      : undefined;
+}
+
+export function displayBlockTime(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
+}
+
+export function cardWasAbsent(habit: string, data: Record<string, unknown>) {
+  return (
+    (habit === 'iPraise' && data.attendance === 'Absent') ||
+    (habit === 'iCare' && data.attendance === 'No')
+  );
+}
+
+export function additionalActions(value: unknown) {
+  if (typeof value !== 'string') return [];
+  const seen = new Set<string>();
+  return value
+    .slice(0, 1000)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => {
+      const key = line.toLowerCase().replace(/\s+/g, ' ');
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+export function submissionStars(habit: string, data: Record<string, unknown>) {
+  if (cardWasAbsent(habit, data)) return 0;
+  const base =
+    habit !== 'iRead' &&
+    habit !== 'iPray' &&
+    (DAILY.includes(habit) || WEEKLY.includes(habit) || MONTHLY.includes(habit))
+      ? 1
+      : fragments(habit, data);
+  if (!base) return 0;
+  const knownActions =
+    habit === 'iRead'
+      ? READ_TYPES.filter((action) =>
+          Array.isArray(data.activities) ? data.activities.includes(action) : data.type === action,
+        )
+      : habit === 'iPray'
+        ? PRAYER_TYPES.filter((_, index) => data[['morning', 'adhoc', 'evening'][index]] === true)
+        : [];
+  const known = new Set(knownActions.map((action) => action.toLowerCase()));
+  return (
+    base +
+    additionalActions(data.extraActions).filter(
+      (action) => !known.has(action.toLowerCase().replace(/\s+/g, ' ')),
+    ).length
+  );
+}

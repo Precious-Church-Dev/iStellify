@@ -1,0 +1,140 @@
+'use client';
+
+import { useState } from 'react';
+import { Clock3 } from 'lucide-react';
+import {
+  cardIBlock,
+  iBlockUnlockHabit,
+  iBlockWindowOpen,
+  type CommitmentBlock,
+} from '@/lib/card-blocks';
+import { localClock } from '@/lib/cards';
+
+export default function IBlockPanel({
+  habit,
+  state,
+  clock,
+  act,
+  commitment,
+}: {
+  habit: string;
+  state: any;
+  clock: Date;
+  act: (data: any) => Promise<any>;
+  commitment?: CommitmentBlock;
+}) {
+  const [request, setRequest] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const day = localClock(clock, state.timezone).day;
+  const block = cardIBlock(state.iBlocks || [], habit, day, commitment);
+  const requests = state.unlocks.filter(
+    (item: any) => item.member_id === state.subject.id && item.habit === iBlockUnlockHabit(habit),
+  );
+  const approved = requests.some(
+    (item: any) => item.status === 'approved' && Date.parse(item.expires_at) > clock.getTime(),
+  );
+  const pending = requests.some((item: any) => item.status === 'pending');
+  const editable = !block || approved || iBlockWindowOpen(clock, state.timezone);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>, action: string) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const values = Object.fromEntries(new FormData(event.currentTarget));
+      await act({ action, subject: state.subject.id, habit, ...values });
+      setRequest(false);
+      setNotice(action === 'saveIBlock' ? 'iBlock saved.' : 'Schedule unlock requested.');
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card-phase">
+      <aside>
+        <Clock3 size={17} />
+        iBlock
+      </aside>
+      <div>
+        <form
+          key={block ? block.duration + '/' + block.plannedTime : 'initial'}
+          onSubmit={(event) => submit(event, 'saveIBlock')}
+        >
+          <div className="form-grid">
+            <label>
+              iBlock A · Planned minutes
+              <input
+                name="duration"
+                type="number"
+                min={1}
+                max={1440}
+                step={1}
+                required
+                defaultValue={block?.duration ?? commitment?.duration ?? 15}
+                disabled={!editable || busy}
+              />
+            </label>
+            <label>
+              iBlock B · Scheduled start time
+              <input
+                name="plannedTime"
+                type="time"
+                required
+                defaultValue={block?.plannedTime ?? ''}
+                disabled={!editable || busy}
+              />
+            </label>
+          </div>
+          <p className="fine-print">
+            Edit on Sundays from 1:00 to 3:00 PM ({state.timezone}). Your schedule carries over each
+            week.
+          </p>
+          {editable && (
+            <button type="submit" className="button secondary" disabled={busy}>
+              Save iBlock
+            </button>
+          )}
+        </form>
+        {!editable && (
+          <div className="inline-actions">
+            <span className="fine-print">
+              {pending ? 'Unlock request pending' : 'iBlock locked'}
+            </span>
+            {!pending && (
+              <button type="button" className="text-button" onClick={() => setRequest(!request)}>
+                Request schedule unlock
+              </button>
+            )}
+          </div>
+        )}
+        {request && !editable && !pending && (
+          <form className="unlock-form" onSubmit={(event) => submit(event, 'requestIBlockUnlock')}>
+            <label>
+              Why does your iBlock need to change?
+              <textarea name="reason" rows={3} maxLength={4000} required />
+            </label>
+            <button type="submit" className="button primary" disabled={busy}>
+              Send schedule unlock request
+            </button>
+          </form>
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="success" role="status">
+            {notice}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
