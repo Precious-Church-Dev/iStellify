@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import { linkToDriveFolder, UPLOAD_CARDS } from '@/lib/upload-destinations';
+import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 
 export default function UploadSettings({
   saved,
   driveReady,
   act,
 }: {
-  saved: Record<string, string>;
+  saved: Record<string, { folderId?: string; maxFileBytes?: number }>;
   driveReady: boolean;
   act: (data: any) => Promise<any>;
 }) {
@@ -19,7 +20,15 @@ export default function UploadSettings({
     <section className="panel">
       <h2>Upload destinations</h2>
       <p className="muted">
-        Route new attachments to a Google Workspace Shared drive folder for each card.
+        Choose a Google Workspace Shared drive folder and maximum file size for each card.
+      </p>
+      <p className="fine-print">
+        Limits apply to new uploads for the selected card. StelliLife habits share one setting.
+        Daily limit: 20 uploads per member across cards.
+      </p>
+      <p className="fine-print">
+        Profile photos, church event images, and Coach cover images use separate database storage
+        and are not controlled here.
       </p>
       {!driveReady && (
         <p className="fine-print">
@@ -31,11 +40,13 @@ export default function UploadSettings({
         className="inline-form"
         onSubmit={async (event) => {
           event.preventDefault();
-          const link = new FormData(event.currentTarget).get('link');
+          const values = new FormData(event.currentTarget);
+          const link = values.get('link');
+          const maxFileBytes = Number(values.get('maxFileBytes'));
           setBusy(true);
           setError('');
           try {
-            await act({ action: 'uploadDestination', card, link });
+            await act({ action: 'uploadDestination', card, link, maxFileBytes });
           } catch (error) {
             setError((error as Error).message);
           } finally {
@@ -66,19 +77,37 @@ export default function UploadSettings({
             name="link"
             type="url"
             placeholder="https://drive.google.com/drive/folders/…"
-            key={card + (saved[card] || '')}
-            defaultValue={saved[card] ? linkToDriveFolder(saved[card]) : ''}
+            key={card + (saved[card]?.folderId || '')}
+            defaultValue={saved[card]?.folderId ? linkToDriveFolder(saved[card].folderId!) : ''}
             disabled={busy}
           />
         </label>
-        <p className="fine-print wide">Save an empty link to use the existing default storage.</p>
+        <label>
+          Maximum file size
+          <select
+            name="maxFileBytes"
+            key={card + ':' + saved[card]?.maxFileBytes}
+            defaultValue={uploadLimit(card, saved[card]?.maxFileBytes)}
+            disabled={busy}
+          >
+            {UPLOAD_SIZE_OPTIONS.map((option) => (
+              <option key={option.bytes} value={option.bytes}>
+                {option.label} per file
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="fine-print wide">
+          Larger files require a configured Drive destination. With an empty link, existing default
+          storage applies; database uploads remain limited to 2 MB.
+        </p>
         {error && (
           <p className="error wide" role="alert">
             {error}
           </p>
         )}
         <button className="button primary" disabled={busy}>
-          {busy ? 'Saving…' : 'Save destination'}
+          {busy ? 'Saving…' : 'Save upload settings'}
         </button>
       </form>
     </section>

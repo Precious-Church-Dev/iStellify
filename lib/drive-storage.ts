@@ -54,6 +54,10 @@ export async function driveToken() {
   return cached.token;
 }
 export async function saveDriveNotes(bytes: Buffer, mime: string, name: string, year: string) {
+  return saveDriveAttachment(bytes, mime, name, await notesDriveFolder(year));
+}
+
+export async function notesDriveFolder(year: string): Promise<string> {
   const bearer = await driveToken(),
     headers = { Authorization: 'Bearer ' + bearer },
     root = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID!;
@@ -88,7 +92,7 @@ export async function saveDriveNotes(bytes: Buffer, mime: string, name: string, 
     if (!made.ok) throw new HttpError(503, 'Unable to create the yearly notes folder.');
     folder = (await made.json()).id;
   }
-  return saveDriveAttachment(bytes, mime, name, folder);
+  return folder;
 }
 
 export async function validateDriveFolder(folder: string) {

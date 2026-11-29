@@ -7,7 +7,7 @@ import {
 import { builtInCard, childCard } from '@/lib/card-block-storage';
 import { uploadDestinationKey } from '@/lib/upload-destinations';
 import { localClock } from '@/lib/cards';
-import { query } from '@/lib/db.mjs';
+import { query, transaction } from '@/lib/db.mjs';
 import { audit, HttpError, memberships, requireUser, sameOrigin, token } from '@/lib/security';
 import { canFinance, canReview } from '@/lib/domain';
 export async function POST(req: Request) {
@@ -43,7 +43,8 @@ export async function POST(req: Request) {
       mime = 'image/heic';
     if (!mime) throw new HttpError(400, 'Only PNG, JPEG, WEBP, HEIC and PDF files are accepted.');
     const recent = await query(
-      "SELECT count(*)::int AS n FROM attachments WHERE owner_id=$1 AND created_at>now()-interval '1 day'",
+      `SELECT (SELECT count(*) FROM attachments WHERE owner_id=$1 AND created_at>now()-interval '1 day')+
+       (SELECT count(*) FROM attachment_uploads WHERE owner_id=$1 AND completed_at IS NULL AND expires_at>now()) AS n`,
       [subject],
     );
     if (Number(recent.rows[0].n) >= 20) throw new HttpError(429, 'Daily upload limit reached.');
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
       ? (await query('SELECT value FROM settings WHERE key=$1', [uploadDestinationKey(card)]))
           .rows[0]?.value?.folderId
       : undefined;
-    let drive;
+    let drive: { id: string; name: string; webViewLink: string } | undefined;
     if (
       destination ||
       (card === 'iNote' && mime.startsWith('image/') && legacyNotesDriveConfigured())
@@ -114,21 +115,32 @@ export async function POST(req: Request) {
         503,
         'Files above 2 MB require a configured church Google Drive destination.',
       );
-    await query(
-      'INSERT INTO attachments(id,owner_id,name,mime,body,upload_habit,drive_file_id,drive_file_name,drive_web_view_link) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [
-        id,
-        subject,
-        file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
-        mime,
-        drive ? Buffer.alloc(0) : bytes,
-        habit || null,
-        drive?.id ?? null,
-        drive?.name ?? null,
-        drive?.webViewLink ?? null,
-      ],
-    );
-    await audit(u.id, 'attachment.upload', id);
+    await transaction(async (db: any) => {
+      await db.query('SELECT id FROM members WHERE id=$1 FOR UPDATE', [subject]);
+      const count = (
+        await db.query(
+          `SELECT (SELECT count(*) FROM attachments WHERE owner_id=$1 AND created_at>now()-interval '1 day')+
+         (SELECT count(*) FROM attachment_uploads WHERE owner_id=$1 AND completed_at IS NULL AND expires_at>now()) AS n`,
+          [subject],
+        )
+      ).rows[0].n;
+      if (Number(count) >= 20) throw new HttpError(429, 'Daily upload limit reached.');
+      await db.query(
+        'INSERT INTO attachments(id,owner_id,name,mime,body,upload_habit,drive_file_id,drive_file_name,drive_web_view_link) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [
+          id,
+          subject,
+          file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
+          mime,
+          drive ? Buffer.alloc(0) : bytes,
+          habit || null,
+          drive?.id ?? null,
+          drive?.name ?? null,
+          drive?.webViewLink ?? null,
+        ],
+      );
+      await audit(u.id, 'attachment.upload', id, {}, db);
+    });
     return Response.json({
       id,
       name: drive?.name || file.name,
@@ -164,19 +176,37 @@ export async function GET(req: Request) {
           : ['iNote', 'iSpeak'].includes(String(a.habit)) && canReview(u, scope, a as any));
       if (!allowed) throw new HttpError(403, 'This attachment is private.');
     }
-    let body = a.body as Buffer;
+    let body: BodyInit = new Uint8Array(a.body as Buffer);
+    const downloadHeaders: Record<string, string> = {};
     if (a.drive_file_id) {
       const r = await fetch(
         'https://www.googleapis.com/drive/v3/files/' +
           encodeURIComponent(a.drive_file_id) +
           '?alt=media&supportsAllDrives=true',
-        { headers: { Authorization: 'Bearer ' + (await driveToken()) } },
+        {
+          headers: {
+            Authorization: 'Bearer ' + (await driveToken()),
+            ...(req.headers.get('range') ? { Range: req.headers.get('range')! } : {}),
+          },
+        },
       );
+      if (r.status === 416)
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': r.headers.get('content-range') || 'bytes */*' },
+        });
       if (!r.ok) throw new HttpError(503, 'Drive file is temporarily unavailable.');
-      body = Buffer.from(await r.arrayBuffer());
+      if (!r.body) throw new HttpError(503, 'Drive file is temporarily unavailable.');
+      body = r.body;
+      for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+        const value = r.headers.get(name);
+        if (value) downloadHeaders[name] = value;
+      }
     }
-    return new Response(new Uint8Array(body), {
+    return new Response(body, {
+      status: downloadHeaders['content-range'] ? 206 : 200,
       headers: {
+        ...downloadHeaders,
         'Content-Type':
           new URL(req.url).searchParams.get('preview') === 'true' && a.mime.startsWith('image/')
             ? a.mime
