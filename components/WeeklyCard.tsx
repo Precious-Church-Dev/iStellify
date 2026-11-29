@@ -1,4 +1,5 @@
 'use client';
+import StelliLightSchedule from './StelliLightSchedule';
 import { useEffect, useState } from 'react';
 import { X, ChevronLeft, ChevronRight, LockKeyhole, Download, Bell } from 'lucide-react';
 import {
@@ -278,6 +279,7 @@ export default function WeeklyCard({
             <X />
           </button>
         </header>
+        <StelliLightSchedule habit={habit} zone={state.timezone} />
         <div className="card-controls">
           <button className="icon-button" aria-label="Previous week" onClick={() => shift(-1)}>
             <ChevronLeft />

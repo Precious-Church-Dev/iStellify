@@ -6,7 +6,16 @@ import UploadSettings from './UploadSettings';
 import CommitmentForm from './CommitmentForm';
 import Baptism from './Baptism';
 import { Coach, ChurchCalendar, ReviewDashboard, UnlockQueue, NudgePanel } from './Updates';
-import { LIFE_CARDS, cardPeriod, localClock, reviewOpen } from '@/lib/cards';
+import {
+  LIFE_CARDS,
+  REVIEW_STAGE_LABELS,
+  canDecideReview,
+  cardPeriod,
+  lightScheduleDescription,
+  localClock,
+} from '@/lib/cards';
+import type { ReviewStage } from '@/lib/domain';
+import StelliLightSchedule from './StelliLightSchedule';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -309,6 +318,11 @@ export default function Workspace() {
     ).length;
   const moduleId = activeModule || landingModule(u.tag);
   const moduleInfo = MODULES.find((m) => m.id === moduleId)!;
+  const reviewStage = (reviewing?.review_stages as ReviewStage[] | undefined)?.find(
+    (stage) =>
+      (!reviewing.selected_stage || reviewing.selected_stage === stage) &&
+      canDecideReview(reviewing, stage, now),
+  );
   const coreModule = moduleId === 'individual' || moduleId === 'kids';
   const sections = memberSections(kids);
   const pending = s.review.filter(
@@ -394,7 +408,8 @@ export default function Workspace() {
     title?: string;
   }) => {
     const log = entry(habit, frequency),
-      Icon = icons[habit] || Leaf;
+      Icon = icons[habit] || Leaf,
+      schedule = lightScheduleDescription(habit);
     return (
       <button
         className={'habit-card ' + (log && log.status !== 'draft' ? 'completed' : '')}
@@ -418,6 +433,7 @@ export default function Workspace() {
         <div>
           <h3>{title || habit}</h3>
           <p>{names[habit] || 'A small step toward a meaningful goal'}</p>
+          {schedule && <small className="muted">{schedule.window}</small>}
         </div>
         <div className="habit-bottom">
           {log ? <Badge status={log.status} /> : <span className="muted">Ready when you are</span>}
@@ -775,7 +791,13 @@ export default function Workspace() {
             </>
           )}
           {view === 'review' && (
-            <ReviewDashboard state={s} date={activeDate} onReview={setReviewing} act={act} />
+            <ReviewDashboard
+              state={s}
+              date={activeDate}
+              moduleId={moduleId}
+              onReview={setReviewing}
+              act={act}
+            />
           )}
           {view === 'tithes' && (
             <>
@@ -804,7 +826,7 @@ export default function Workspace() {
               </section>
               {(s.finance.length > 0 ||
                 (s.roleScope || s.scope).some((g: any) => g.roles.includes('auditor')) ||
-                u.roles.includes('pastor')) && (
+                u.roles.some((r: string) => ['admin', 'auditor', 'pastor'].includes(r))) && (
                 <section className="panel spaced leader-workspace">
                   <span className="eyebrow">AUDITOR SECTION</span>
                   <h2>StelliTithesDash</h2>
@@ -1548,6 +1570,7 @@ export default function Workspace() {
                 <X />
               </button>
             </header>
+            <StelliLightSchedule habit={reviewing.habit} zone={reviewing.timezone || s.timezone} />
             <EntryDetails log={reviewing} />
             {reviewing.data.attachmentId && (
               <a
@@ -1562,22 +1585,16 @@ export default function Workspace() {
                 />
               </a>
             )}
-            {reviewing.status === 'pending' &&
-            (reviewOpen(
-              reviewing.habit,
-              reviewing.period,
-              new Date(),
-              reviewing.timezone || s.timezone,
-            ) ||
-              Date.parse(reviewing.grace_expires_at || '') > Date.now()) ? (
+            {reviewStage ? (
               <SimpleForm
-                label="Save review"
+                label={'Save ' + REVIEW_STAGE_LABELS[reviewStage] + ' review'}
                 onSubmit={async (d) => {
                   await act({
                     ...d,
                     action: 'review',
                     id: reviewing.id,
                     version: reviewing.version,
+                    stage: reviewStage,
                   });
                   setReviewing(null);
                 }}
@@ -1608,7 +1625,12 @@ export default function Workspace() {
                 </label>
               </SimpleForm>
             ) : (
-              <Badge status={reviewing.status} />
+              <Badge
+                status={
+                  reviewing.review_decisions?.[reviewing.selected_stage] ??
+                  (reviewing.selected_stage === 'churchAuditor' ? 'pending' : reviewing.status)
+                }
+              />
             )}
           </section>
         </div>

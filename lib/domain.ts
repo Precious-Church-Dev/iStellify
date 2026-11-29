@@ -66,29 +66,33 @@ export function tithe(data: Record<string, unknown>) {
     throw new Error('Select the remittance method.');
   return { gift, offering, tithes, bob, net };
 }
+export type ReviewStage = 'leader' | 'groupAuditor' | 'churchAuditor';
+export function reviewStages(
+  user: Person,
+  scope: Membership[],
+  log: { member_id: string; habit: string; group_ids: string[] },
+): ReviewStage[] {
+  if (user.id === log.member_id || !WEEKLY.concat(MONTHLY).includes(log.habit)) return [];
+  const admin = user.roles.includes('admin');
+  const assigned = scope.filter((s) => log.group_ids.includes(s.group_id));
+  if (log.habit === 'iTithes') {
+    const stages: ReviewStage[] = [];
+    if (admin || assigned.some((s) => s.roles.includes('auditor'))) stages.push('groupAuditor');
+    if (admin || user.roles.includes('auditor')) stages.push('churchAuditor');
+    return stages;
+  }
+  return admin ||
+    user.roles.includes('pastor') ||
+    assigned.some((s) => s.roles.some((r) => ['servant', 'captain'].includes(r)))
+    ? ['leader']
+    : [];
+}
 export function canReview(
   user: Person,
   scope: Membership[],
   log: { member_id: string; habit: string; group_ids: string[] },
 ) {
-  if (user.id === log.member_id || !DAILY.concat(WEEKLY, MONTHLY).includes(log.habit)) return false;
-  if (DAILY.includes(log.habit)) return false;
-  if (
-    log.habit === 'iTithes' &&
-    !user.roles.some((r) => ['admin', 'auditor'].includes(r)) &&
-    !scope.some((s) => s.roles.includes('auditor') && log.group_ids.includes(s.group_id))
-  )
-    return false;
-  if (user.roles.includes('admin') || user.roles.includes('pastor')) return true;
-  const roles =
-    log.habit === 'iTithes'
-      ? ['auditor']
-      : log.habit === 'iShare'
-        ? ['captain']
-        : ['servant', 'captain'];
-  return scope.some(
-    (s) => log.group_ids.includes(s.group_id) && s.roles.some((r) => roles.includes(r)),
-  );
+  return reviewStages(user, scope, log).length > 0;
 }
 export function canFinance(
   user: Person,
@@ -98,6 +102,7 @@ export function canFinance(
   return (
     user.id === log.member_id ||
     user.roles.includes('admin') ||
+    user.roles.includes('auditor') ||
     scope.some((s) => s.roles.includes('auditor') && log.group_ids.includes(s.group_id))
   );
 }

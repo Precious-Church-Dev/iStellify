@@ -89,3 +89,5 @@ CREATE TABLE IF NOT EXISTS card_iblocks (
  PRIMARY KEY(member_id,habit,effective_day)
 );
 ALTER TABLE attachments ADD COLUMN IF NOT EXISTS upload_habit TEXT;
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS stage TEXT CHECK(stage IN ('leader','groupAuditor','churchAuditor'));
+CREATE INDEX IF NOT EXISTS reviews_log_version_stage_idx ON reviews(log_id,version,stage);

@@ -80,14 +80,17 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     `SELECT DISTINCT l.member_id,l.habit,l.period FROM logs l JOIN members m ON m.id=l.member_id WHERE l.status<>'draft' AND l.period>=$2 AND l.period<=$3 AND m.active=true AND m.tag<>'StelliKids' AND EXISTS(SELECT 1 FROM memberships a JOIN memberships b ON a.group_id=b.group_id JOIN groups g ON g.id=a.group_id WHERE a.member_id=$1 AND b.member_id=l.member_id AND g.kind IN ('family','care','share'))`,
     [u.id, from, until],
   );
-  const reviewGroups = u.roles.some((r: string) => ['admin', 'pastor'].includes(r))
-    ? await rows(
-        "SELECT id AS group_id,name,kind,ARRAY['servant','captain']::text[] AS roles FROM groups WHERE kind IN ('care','share') OR (kind='finance' AND $1::boolean)",
-        [u.roles.includes('admin')],
-      )
-    : scope.filter((g) =>
-        g.roles.some((r: string) => ['servant', 'captain', 'auditor'].includes(r)),
-      );
+  const reviewGroups = await rows(
+    `SELECT id AS group_id,name,kind FROM groups WHERE
+      (kind IN ('care','share') AND $1::boolean) OR (kind='finance' AND $2::boolean)
+      OR id=ANY($3::text[]) ORDER BY name`,
+    [
+      u.roles.some((r: string) => ['admin', 'pastor'].includes(r)),
+      u.roles.some((r: string) => ['admin', 'auditor'].includes(r)),
+      scope.filter((g) => g.roles.some((r: string) => ['servant', 'captain', 'auditor'].includes(r)))
+        .map((g) => g.group_id),
+    ],
+  );
   return {
     profile,
     logs,
@@ -95,6 +98,7 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     badges,
     peerCards,
     reviewGroups,
+    churchAuditor: u.roles.includes('auditor'),
     today: clock.day,
     timezone: zone,
     serverNow: new Date().toISOString(),

@@ -4,6 +4,8 @@ import {
   cardPeriod,
   submissionOpen,
   reviewOpen,
+  reviewPhase,
+  canDecideReview,
   lastSunday,
   fragments,
   mood,
@@ -48,8 +50,49 @@ test('monthly sharing uses the last Sunday including year and February boundarie
   assert.equal(lastSunday('2026-11'), '2026-11-29');
   assert.equal(lastSunday('2027-02'), '2027-02-28');
   assert.equal(submissionOpen('iShare', '2026-11', new Date('2026-11-29T00:00:00Z')), false);
+  assert.equal(submissionOpen('iShare', '2026-11', new Date('2026-11-28T23:59:59Z')), true);
   assert.equal(reviewOpen('iShare', '2026-11', new Date('2026-11-29T00:00:00Z')), true);
-  assert.equal(reviewOpen('iShare', '2026-11', new Date('2026-11-29T10:00:00Z')), false);
+  assert.equal(reviewOpen('iShare', '2026-11', new Date('2026-11-29T03:59:59Z')), true);
+  assert.equal(reviewOpen('iShare', '2026-11', new Date('2026-11-29T04:00:00Z')), false);
+});
+test('Sunday StelliLight submissions open and lock at the listed local times', () => {
+  const period = '2026-11-29';
+  for (const [habit, start, end] of [
+    ['iPraise', '08:30', '14:00'],
+    ['iCare', '10:30', '14:00'],
+    ['iNote', '09:30', '17:00'],
+    ['iSpeak', '10:30', '17:00'],
+  ]) {
+    const opens = new Date(period + 'T' + start + ':00+08:00');
+    const locks = new Date(period + 'T' + end + ':00+08:00');
+    assert.equal(submissionOpen(habit, period, new Date(opens.getTime() - 1000)), false, habit);
+    assert.equal(submissionOpen(habit, period, opens), true, habit);
+    assert.equal(submissionOpen(habit, period, new Date(locks.getTime() - 1000)), true, habit);
+    assert.equal(submissionOpen(habit, period, locks), false, habit);
+  }
+  assert.equal(submissionOpen('iTithes', period, new Date('2026-11-28T00:00:00+08:00')), true);
+  assert.equal(submissionOpen('iTithes', period, new Date('2026-11-29T08:00:00+08:00')), false);
+});
+test('review corrections and the iTithes audit handoff obey distinct boundaries', () => {
+  const period = '2026-11-29';
+  const at = (time: string) => new Date(period + 'T' + time + '+08:00');
+  for (const habit of ['iPraise', 'iCare', 'iNote', 'iSpeak']) {
+    assert.equal(reviewPhase(habit, period, 'leader', at('13:59:59')), 'upcoming');
+    assert.equal(reviewPhase(habit, period, 'leader', at('14:00:00')), 'open');
+    assert.equal(reviewPhase(habit, period, 'leader', at('16:00:00')), 'corrections');
+    assert.equal(reviewPhase(habit, period, 'leader', at('18:00:00')), 'locked');
+  }
+  assert.equal(submissionOpen('iNote', period, at('16:30:00')), true);
+  const tithe = { habit: 'iTithes', period, status: 'pending' };
+  const checked = { ...tithe, status: 'confirmed', reviewed_stages: ['groupAuditor' as const] };
+  assert.equal(reviewPhase('iTithes', period, 'leader', at('14:00:00')), 'unavailable');
+  assert.equal(canDecideReview(tithe, 'groupAuditor', at('14:00:00')), true);
+  assert.equal(canDecideReview(tithe, 'groupAuditor', at('16:00:00')), false);
+  assert.equal(canDecideReview(checked, 'groupAuditor', at('17:59:59')), true);
+  assert.equal(canDecideReview(checked, 'groupAuditor', at('18:00:00')), false);
+  assert.equal(canDecideReview(checked, 'churchAuditor', at('17:59:59')), false);
+  assert.equal(canDecideReview(checked, 'churchAuditor', at('18:00:00')), true);
+  assert.equal(canDecideReview(checked, 'churchAuditor', new Date('2026-12-03T00:00:00+08:00')), true);
 });
 test('fragment totals use unique binary activities and mood resets after completion', () => {
   assert.equal(

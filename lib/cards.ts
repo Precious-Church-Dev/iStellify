@@ -1,4 +1,5 @@
 import { weekStart } from './domain.ts';
+import type { ReviewStage } from './domain.ts';
 
 export const READ_TYPES = [
   'Read the Bible',
@@ -75,14 +76,38 @@ export function cardPeriod(habit: string, day: string, frequency?: string) {
     return weekStart(day);
   return new Date(day + 'T12:00:00Z').getUTCDay() === 6 ? addDays(day, 1) : weekStart(day);
 }
-export const REVIEW_HOURS: Record<string, [number, number]> = {
-  iRate: [480, 510],
-  iTithes: [480, 1050],
-  iPraise: [600, 840],
-  iCare: [600, 1080],
-  iSpeak: [600, 1080],
-  iNote: [600, 1080],
-  iShare: [480, 1080],
+type ReviewWindow = { start: number; end?: number; lock?: number };
+type LightSchedule = {
+  member: { start: number; end: number; day: 'daily' | 'saturday' | 'sunday' | 'month' };
+  review?: Partial<Record<ReviewStage, ReviewWindow>>;
+};
+const afternoonReview = { start: 840, end: 960, lock: 1080 };
+const daily = { start: 0, end: 1440, day: 'daily' } as const;
+const weekend = { start: 0, end: 480, day: 'saturday' } as const;
+export const LIGHT_SCHEDULE: Readonly<Partial<Record<string, LightSchedule>>> = {
+  iRead: { member: daily },
+  iPray: { member: daily },
+  iRate: {
+    member: weekend,
+    review: { leader: { start: 480, end: 510, lock: 510 } },
+  },
+  iTithes: {
+    member: weekend,
+    review: { groupAuditor: afternoonReview, churchAuditor: { start: 1080 } },
+  },
+  iPraise: { member: { start: 510, end: 840, day: 'sunday' }, review: { leader: afternoonReview } },
+  iCare: { member: { start: 630, end: 840, day: 'sunday' }, review: { leader: afternoonReview } },
+  iNote: { member: { start: 570, end: 1020, day: 'sunday' }, review: { leader: afternoonReview } },
+  iSpeak: { member: { start: 630, end: 1020, day: 'sunday' }, review: { leader: afternoonReview } },
+  iShare: {
+    member: { start: 0, end: 480, day: 'month' },
+    review: { leader: { start: 480, end: 720, lock: 720 } },
+  },
+};
+export const REVIEW_STAGE_LABELS: Record<ReviewStage, string> = {
+  leader: 'Servant / Captain',
+  groupAuditor: 'Group Auditor',
+  churchAuditor: 'Church Auditor',
 };
 export function submissionOpen(
   habit: string,
@@ -92,29 +117,93 @@ export function submissionOpen(
   frequency?: string,
 ) {
   const c = localClock(now, zone);
-  if (['iRead', 'iPray'].includes(habit) || frequency === 'daily') return period === c.day;
-  if (habit === 'iShare')
+  const schedule = LIGHT_SCHEDULE[habit]?.member;
+  if (schedule?.day === 'daily' || frequency === 'daily') return period === c.day;
+  if (schedule) {
+    const endDay = schedule.day === 'month' ? lastSunday(period) : period;
+    const startDay =
+      schedule.day === 'month'
+        ? period + '-01'
+        : schedule.day === 'saturday'
+          ? addDays(period, -1)
+          : period;
     return (
-      period === c.day.slice(0, 7) &&
-      (c.day < lastSunday(period) || (c.day === lastSunday(period) && c.minutes < 480))
+      (c.day > startDay || (c.day === startDay && c.minutes >= schedule.start)) &&
+      (c.day < endDay || (c.day === endDay && c.minutes < schedule.end))
     );
+  }
   if (frequency === 'monthly') return period === c.day.slice(0, 7);
-  if (!REVIEW_HOURS[habit]) return period === weekStart(c.day);
-  const cutoff = (
-    { iRate: 480, iTithes: 480, iPraise: 600, iCare: 720, iSpeak: 1020, iNote: 1020 } as Record<
-      string,
-      number
-    >
-  )[habit];
-  const openDay = addDays(period, ['iSpeak', 'iNote'].includes(habit) ? 0 : -1);
-  return c.day >= openDay && (c.day < period || (c.day === period && c.minutes < cutoff));
+  return period === weekStart(c.day);
 }
-export function reviewOpen(habit: string, period: string, now = new Date(), zone = 'Asia/Manila') {
-  const range = REVIEW_HOURS[habit];
-  if (!range) return false;
+export function reviewPhase(
+  habit: string,
+  period: string,
+  stage: ReviewStage,
+  now = new Date(),
+  zone = 'Asia/Manila',
+) {
+  const window = LIGHT_SCHEDULE[habit]?.review?.[stage];
+  if (!window) return 'unavailable';
   const c = localClock(now, zone);
   const day = habit === 'iShare' ? lastSunday(period) : period;
-  return c.day === day && c.minutes >= range[0] && c.minutes < range[1];
+  if (c.day < day || (c.day === day && c.minutes < window.start)) return 'upcoming';
+  if (window.lock === undefined) return 'open';
+  if (c.day > day || c.minutes >= window.lock) return 'locked';
+  return window.end !== undefined && c.minutes >= window.end ? 'corrections' : 'open';
+}
+export function reviewOpen(habit: string, period: string, now = new Date(), zone = 'Asia/Manila') {
+  return reviewPhase(habit, period, 'leader', now, zone) === 'open';
+}
+export function canDecideReview(
+  log: {
+    habit: string;
+    period: string;
+    status: string;
+    timezone?: string;
+    grace_expires_at?: string;
+    reviewed_stages?: ReviewStage[];
+  },
+  stage: ReviewStage,
+  now: Date,
+) {
+  if (log.status === 'draft') return false;
+  const hasReview = log.reviewed_stages?.includes(stage) ?? false;
+  if (log.status !== 'pending' && !hasReview && stage !== 'churchAuditor') return false;
+  const phase = reviewPhase(log.habit, log.period, stage, now, log.timezone || 'Asia/Manila');
+  const hasGrace = Date.parse(log.grace_expires_at || '') > now.getTime();
+  return (
+    phase === 'open' ||
+    (phase === 'corrections' && hasReview) ||
+    (stage === 'leader' && hasGrace && phase !== 'unavailable')
+  );
+}
+function timeLabel(minutes: number) {
+  const hour = Math.floor(minutes / 60);
+  return `${hour % 12 || 12}:${String(minutes % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+export function lightScheduleDescription(habit: string) {
+  const member = LIGHT_SCHEDULE[habit]?.member;
+  if (!member) return;
+  if (member.day === 'daily')
+    return { window: 'Daily, 12:00 AM–11:59:59 PM', lock: 'Daily at 11:59:59 PM' };
+  if (member.day === 'month')
+    return {
+      window: 'From the 1st until ' + timeLabel(member.end) + ' on the last Sunday',
+      lock: 'Last Sunday at ' + timeLabel(member.end),
+    };
+  const start = (member.day === 'saturday' ? 'Saturday ' : 'Sunday ') + timeLabel(member.start);
+  const end = (member.day === 'saturday' ? 'Sunday ' : '') + timeLabel(member.end);
+  return { window: start + '–' + end, lock: 'Sunday at ' + timeLabel(member.end) };
+}
+export function reviewScheduleDescription(habit: string, stage: ReviewStage) {
+  const schedule = LIGHT_SCHEDULE[habit]?.review?.[stage];
+  if (!schedule) return;
+  const day = habit === 'iShare' ? 'Last Sunday' : 'Sunday';
+  const start = day + ' ' + timeLabel(schedule.start);
+  return {
+    window: schedule.end === undefined ? 'From ' + start : start + '–' + timeLabel(schedule.end),
+    lock: schedule.lock === undefined ? 'No scheduled lock' : day + ' at ' + timeLabel(schedule.lock),
+  };
 }
 export function fragments(habit: string, data: Record<string, any>) {
   if (habit === 'iRead')

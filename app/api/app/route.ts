@@ -23,7 +23,7 @@ import {
   cardPeriod,
   localClock,
   submissionOpen,
-  reviewOpen,
+  canDecideReview,
   READ_TYPES,
   scheduled,
 } from '@/lib/cards';
@@ -40,7 +40,7 @@ import {
 } from '@/lib/security';
 import {
   canFinance,
-  canReview,
+  reviewStages,
   churchDate,
   DAILY,
   isAdmin,
@@ -95,23 +95,41 @@ export async function GET(req: Request) {
     const today = localClock(new Date(), memberTimezone).day,
       day = url.searchParams.get('date') || today;
     if (!validDay(day)) fail('Invalid date.');
+    const periods = [day, weekStart(day), cardPeriod('iRate', day), day.slice(0, 7)];
     const own = await run(
-      'SELECT * FROM logs WHERE member_id=$1 AND period IN ($2,$3,$4) ORDER BY updated_at DESC',
-      [subject.id, day, weekStart(day), day.slice(0, 7)],
+      'SELECT * FROM logs WHERE member_id=$1 AND period=ANY($2::text[]) ORDER BY updated_at DESC',
+      [subject.id, periods],
     );
     const all = await run(
-      `SELECT l.*,m.name,m.nickname,m.pcm,m.timezone,(SELECT max(expires_at) FROM unlock_requests r WHERE r.member_id=l.member_id AND r.habit=l.habit AND r.period=l.period AND r.status='used' AND r.expires_at>now()) AS grace_expires_at,(SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url FROM logs l JOIN members m ON m.id=l.member_id WHERE l.period IN ($1,$2,$3) AND l.status<>'draft' AND l.member_id<>$4 AND (l.group_ids && $5::text[] OR $6::boolean) ORDER BY l.updated_at DESC LIMIT 300`,
+      `SELECT l.*,m.name,m.nickname,m.pcm,m.timezone,
+        (SELECT max(expires_at) FROM unlock_requests r WHERE r.member_id=l.member_id AND r.habit=l.habit AND r.period=l.period AND r.status='used' AND r.expires_at>now()) AS grace_expires_at,
+        (SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url,
+        (SELECT jsonb_object_agg(stage, decision) FROM (
+          SELECT DISTINCT ON (stage) stage, decision FROM reviews r
+          WHERE r.log_id=l.id AND r.version=l.version AND stage IS NOT NULL
+          ORDER BY stage, created_at DESC
+        ) latest) AS review_decisions
+      FROM logs l JOIN members m ON m.id=l.member_id
+      WHERE l.period=ANY($1::text[]) AND l.status<>'draft' AND l.member_id<>$2
+        AND (l.group_ids && $3::text[] OR $4::boolean OR ($5::boolean AND l.habit='iTithes'))
+        AND (l.habit<>'iTithes' OR $5::boolean OR l.group_ids && $6::text[])
+      ORDER BY l.updated_at DESC LIMIT 300`,
       [
-        day,
-        weekStart(day),
-        day.slice(0, 7),
+        periods,
         user.id,
         scope.map((s) => s.group_id),
         user.roles.some((r) => ['admin', 'pastor'].includes(r)),
+        user.roles.some((r) => ['admin', 'auditor'].includes(r)),
+        scope.filter((s) => s.roles.includes('auditor')).map((s) => s.group_id),
       ],
     );
-    const review = all
-      .filter((l) => canReview(user, scope, l))
+    const entries = all.map((l) => ({
+      ...l,
+      review_stages: reviewStages(user, scope, l),
+      reviewed_stages: Object.keys(l.review_decisions || {}),
+    }));
+    const review = entries
+      .filter((l) => l.review_stages.length > 0)
       .map((l) => {
         const { journal, extraActions, ...reviewData } = l.data;
         return DAILY.includes(l.habit)
@@ -174,7 +192,9 @@ export async function GET(req: Request) {
           ),
         }
       : null;
-    const finance = all.filter((l) => l.habit === 'iTithes' && canFinance(user, scope, l));
+    const finance = entries
+      .filter((l) => l.habit === 'iTithes' && canFinance(user, scope, l))
+      .map(({ data: { journal, extraActions, ...data }, ...log }) => ({ ...log, data }));
     const memberState = await v21State(user, scope, subject, day);
     return Response.json({
       subject,
@@ -451,6 +471,8 @@ export async function POST(req: Request) {
       );
       await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        if (!grace && !submissionOpen(habit, period, new Date(), zone, frequency))
+          fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
         if (grace) {
           const g = (
             await db.query(
@@ -618,21 +640,34 @@ export async function POST(req: Request) {
       await transaction(async (db: any) => {
         const r = await db.query('SELECT * FROM logs WHERE id=$1 FOR UPDATE', [b.id]);
         const log = r.rows[0];
-        if (!log || !canReview(u, scope, log)) fail('You cannot review this entry.', 403);
+        const stages = log ? reviewStages(u, scope, log) : [];
+        if (!stages.length || (b.stage && !stages.includes(b.stage)))
+          fail('You cannot review this entry at this level.', 403);
+        if (log.version !== Number(b.version) || log.status === 'draft')
+          fail('This entry has already changed. Reload the queue.', 409);
         const memberZone =
           (await db.query('SELECT timezone FROM members WHERE id=$1', [log.member_id])).rows[0]
             ?.timezone || 'Asia/Manila';
         const graceReview =
           (
             await db.query(
-              "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND status='used' AND expires_at>now()",
+              "SELECT max(expires_at) AS expires_at FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND status='used' AND expires_at>now()",
               [log.member_id, log.habit, log.period],
             )
-          ).rows.length > 0;
-        if (!reviewOpen(log.habit, log.period, new Date(), memberZone) && !graceReview)
-          fail('This review window is closed. The record is read-only.', 403);
-        if (log.version !== Number(b.version) || log.status !== 'pending')
-          fail('This entry has already changed. Reload the queue.', 409);
+          ).rows[0]?.expires_at;
+        const reviewed = await db.query(
+          'SELECT DISTINCT stage FROM reviews WHERE log_id=$1 AND version=$2 AND stage IS NOT NULL',
+          [log.id, log.version],
+        );
+        const entry = {
+          ...log,
+          timezone: memberZone,
+          grace_expires_at: graceReview,
+          reviewed_stages: reviewed.rows.map((r: any) => r.stage),
+        };
+        const now = new Date();
+        const stage = stages.find((s) => (!b.stage || s === b.stage) && canDecideReview(entry, s, now));
+        if (!stage) fail('This review window is closed. The record is read-only.', 403);
         let received = null;
         if (log.habit === 'iTithes' && b.decision === 'confirmed') {
           const { cents } = await import('@/lib/domain');
@@ -641,7 +676,7 @@ export async function POST(req: Request) {
             fail('Received amount must equal the declared net. Flag discrepancies for resolution.');
         }
         await db.query(
-          'INSERT INTO reviews(id,log_id,version,reviewer_id,decision,reason,received_cents) VALUES($1,$2,$3,$4,$5,$6,$7)',
+          'INSERT INTO reviews(id,log_id,version,reviewer_id,decision,reason,received_cents,stage,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())',
           [
             token(),
             log.id,
@@ -650,13 +685,14 @@ export async function POST(req: Request) {
             b.decision,
             String(b.reason || '').slice(0, 2000),
             received,
+            stage,
           ],
         );
         await db.query('UPDATE logs SET status=$1,updated_at=now() WHERE id=$2', [
           b.decision,
           log.id,
         ]);
-        await audit(u.id, 'review.' + b.decision, log.id, { version: log.version }, db);
+        await audit(u.id, 'review.' + b.decision, log.id, { version: log.version, stage }, db);
       });
       return Response.json({ ok: true, message: 'Review saved.' });
     }

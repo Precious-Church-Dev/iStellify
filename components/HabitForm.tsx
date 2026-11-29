@@ -13,6 +13,7 @@ import {
 } from '@/lib/card-blocks';
 import IBlockPanel from './IBlockPanel';
 import CardAttachment from './CardAttachment';
+import StelliLightSchedule from './StelliLightSchedule';
 import { attachmentRequirement } from '@/lib/upload-destinations';
 type Props = {
   state: any;
@@ -172,6 +173,7 @@ export default function HabitForm({
             <X />
           </button>
         </header>
+        <StelliLightSchedule habit={habit} zone={state.timezone} />
         <IBlockPanel habit={habit} state={state} clock={clock} act={act} />
         <form onSubmit={submit}>
           <fieldset className="card-form-fields" disabled={!editable}>

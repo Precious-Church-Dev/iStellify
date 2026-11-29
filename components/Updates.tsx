@@ -11,7 +11,11 @@ import {
   LockKeyhole,
   ExternalLink,
 } from 'lucide-react';
-import { cardPeriod, REVIEW_HOURS, reviewOpen, addDays, lastSunday, localClock } from '@/lib/cards';
+import {
+  LIGHT_SCHEDULE, REVIEW_STAGE_LABELS, addDays, canDecideReview, cardPeriod, lastSunday,
+  localClock, reviewPhase, reviewScheduleDescription,
+} from '@/lib/cards';
+import type { ReviewStage } from '@/lib/domain';
 
 export function NudgePanel({ state, act }: { state: any; act: (b: any) => Promise<any> }) {
   const [open, setOpen] = useState(false),
@@ -271,11 +275,13 @@ export function UnlockQueue({ state, act }: { state: any; act: (b: any) => Promi
 export function ReviewDashboard({
   state,
   date,
+  moduleId,
   onReview,
   act,
 }: {
   state: any;
   date: string;
+  moduleId: string;
   onReview: (l: any) => void;
   act: (b: any) => Promise<any>;
 }) {
@@ -286,25 +292,30 @@ export function ReviewDashboard({
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  const groups = state.reviewGroups;
-  const privileged = state.user.roles.some((r: string) => ['admin', 'pastor'].includes(r));
-  const allowed = privileged || groups.length > 0;
-  if (!allowed)
+  const groups = state.reviewGroups.filter((g: any) => g.kind === moduleId);
+  const roles = state.user.roles as string[];
+  const scoped = (state.roleScope || []).filter((g: any) => g.kind === moduleId);
+  const admin = roles.includes('admin');
+  const cards: { habit: string; stage: ReviewStage }[] = [];
+  if (moduleId === 'finance') {
+    if (admin || scoped.some((g: any) => g.roles.includes('auditor')))
+      cards.push({ habit: 'iTithes', stage: 'groupAuditor' });
+    if (admin || state.churchAuditor)
+      cards.push({ habit: 'iTithes', stage: 'churchAuditor' });
+  } else if (
+    admin || roles.includes('pastor') ||
+    scoped.some((g: any) => g.roles.some((r: string) => ['servant', 'captain'].includes(r)))
+  ) {
+    const habits = moduleId === 'share' ? ['iShare'] : ['iRate', 'iPraise', 'iCare', 'iSpeak', 'iNote'];
+    cards.push(...habits.map((habit) => ({ habit, stage: 'leader' as const })));
+  }
+  if (!cards.length)
     return (
       <section className="panel">
         <h2>iStellCheck</h2>
-        <p>Assigned Servant, Captain, Pastor or Admin access is required.</p>
+        <p>This review requires an assigned Servant, Captain, Auditor or administrator.</p>
       </section>
     );
-  const cards = [
-    'iRate',
-    'iPraise',
-    'iCare',
-    'iSpeak',
-    'iNote',
-    'iShare',
-    ...(state.user.roles.some((r: string) => ['admin', 'auditor'].includes(r)) ? ['iTithes'] : []),
-  ];
   return (
     <>
       <section className="review-summary">
@@ -326,14 +337,19 @@ export function ReviewDashboard({
       </section>
       {error && <p className="error">{error}</p>}
       <div className="check-grid">
-        {cards.map((habit) => {
+        {cards.map(({ habit, stage }) => {
           const period = cardPeriod(habit, date),
             logs = state.review.filter(
               (l: any) =>
-                l.habit === habit && l.period === period && (!group || l.group_ids.includes(group)),
+                l.habit === habit && l.period === period && l.review_stages.includes(stage) &&
+                (!group || l.group_ids.includes(group)),
             ),
-            range = REVIEW_HOURS[habit],
-            open = reviewOpen(habit, period, now, state.timezone);
+            window = LIGHT_SCHEDULE[habit]!.review![stage]!,
+            schedule = reviewScheduleDescription(habit, stage)!,
+            phase = reviewPhase(habit, period, stage, now, state.timezone);
+          const stageStatus = (log: any) =>
+            log.review_decisions?.[stage] ??
+            (stage === 'churchAuditor' || log.reviewed_stages.length ? 'pending' : log.status);
           const c = localClock(now, state.timezone),
             target = habit === 'iShare' ? lastSunday(period) : period,
             remaining = Math.max(
@@ -341,7 +357,7 @@ export function ReviewDashboard({
               Math.floor(
                 (Date.parse(target + 'T00:00:00Z') - Date.parse(c.day + 'T00:00:00Z')) / 1000,
               ) +
-                range[1] * 60 -
+                (window.end ?? 0) * 60 -
                 c.minutes * 60 -
                 now.getUTCSeconds(),
             );
@@ -357,50 +373,48 @@ export function ReviewDashboard({
             ).values(),
           ) as any[];
           return (
-            <section key={habit} className="panel check-card">
+            <section key={habit + stage} className="panel check-card">
               <header>
                 <h3>{habit}Check</h3>
-                <span className={'badge ' + (open ? 'confirmed' : 'draft')}>
-                  {open ? 'Review open' : 'Read-only'}
+                <span className={'badge ' + (phase === 'open' ? 'confirmed' : 'draft')}>
+                  {phase === 'open' ? 'Review open' : phase === 'corrections' ? 'Corrections only' :
+                    phase === 'upcoming' ? 'Upcoming' : 'Locked'}
                 </span>
               </header>
               <p className="fine-print">
-                {habit === 'iShare' ? 'Last Sunday' : 'Sunday'} ·{' '}
-                {String(Math.floor(range[0] / 60)).padStart(2, '0')}:
-                {String(range[0] % 60).padStart(2, '0')}–
-                {String(Math.floor(range[1] / 60)).padStart(2, '0')}:
-                {String(range[1] % 60).padStart(2, '0')} · {state.timezone}
+                {REVIEW_STAGE_LABELS[stage]} · {schedule.window} · {schedule.lock === 'No scheduled lock' ? schedule.lock : 'Locks ' + schedule.lock} · {state.timezone}
               </p>
               <p className="review-countdown">
-                {open
+                {phase === 'open' && window.end !== undefined
                   ? `Closes in ${Math.floor(remaining / 3600)}h ${Math.floor((remaining % 3600) / 60)}m ${remaining % 60}s`
-                  : remaining === 0
-                    ? 'Review finalized / read-only'
-                    : 'Review window opens on Sunday'}
+                  : phase === 'corrections'
+                    ? 'Existing reviews can be corrected until the lock.'
+                    : phase === 'locked' ? 'Read-only' : null}
               </p>
               <div className="check-counts">
                 <span>{logs.length} submitted</span>
-                <span>{logs.filter((l: any) => l.status === 'confirmed').length} verified</span>
-                <span>{logs.filter((l: any) => l.status === 'pending').length} pending review</span>
+                <span>{logs.filter((l: any) => stageStatus(l) !== 'pending').length} reviewed</span>
+                <span>{logs.filter((l: any) => stageStatus(l) === 'pending').length} pending review</span>
               </div>
               {logs.map((l: any) => (
-                <button className="record-row" key={l.id} onClick={() => onReview(l)}>
+                <button className="record-row" key={l.id} onClick={() => onReview({ ...l, selected_stage: stage })}>
                   <div>
                     <strong>{l.nickname || l.name}</strong>
                     <small>
                       {l.pcm} · {new Date(l.created_at).toLocaleString()}
+                      {canDecideReview(l, stage, now) ? ' · Review available' : ''}
                     </small>
                   </div>
-                  <span className={'badge ' + l.status}>
-                    {l.status === 'confirmed'
+                  <span className={'badge ' + stageStatus(l)}>
+                    {stageStatus(l) === 'confirmed'
                       ? 'Verified'
-                      : l.status === 'flagged'
+                      : stageStatus(l) === 'flagged'
                         ? 'Flagged'
                         : 'Pending Review'}
                   </span>
                 </button>
               ))}
-              {roster
+              {(stage === 'leader' ? roster : [])
                 .filter((p) => !logs.some((l: any) => l.member_id === p.id))
                 .map((p) => (
                   <div className="record-row" key={p.id}>
@@ -434,7 +448,7 @@ export function ReviewDashboard({
                     </button>
                   </div>
                 ))}
-              {!logs.length && !roster.length && (
+              {!logs.length && (stage !== 'leader' || !roster.length) && (
                 <p className="muted">No submissions in your assigned scope for this period.</p>
               )}
             </section>
