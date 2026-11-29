@@ -1,6 +1,7 @@
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
 import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
+import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 import {
   attachmentRequirement,
   parseDriveFolder,
@@ -219,7 +220,13 @@ export async function GET(req: Request) {
                 ])
               ).map(({ key, value }) => [
                 key.slice(uploadDestinationKey('').length),
-                value.folderId,
+                {
+                  folderId: value.folderId,
+                  maxFileBytes: uploadLimit(
+                    key.slice(uploadDestinationKey('').length),
+                    value.maxFileBytes,
+                  ),
+                },
               ]),
             ),
           }
@@ -261,18 +268,32 @@ export async function POST(req: Request) {
       if (link && !folderId) fail('Enter a Google Drive folder link.');
       if (folderId && driveConfigured()) await validateDriveFolder(folderId);
       const key = uploadDestinationKey(b.card);
+      if (
+        b.maxFileBytes !== undefined &&
+        !UPLOAD_SIZE_OPTIONS.some((option) => option.bytes === b.maxFileBytes)
+      )
+        fail('Choose a file size limit between 10 MB and 10 GB.');
       await transaction(async (db: any) => {
-        if (folderId) {
-          await db.query(
-            'INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-            [key, JSON.stringify({ folderId })],
-          );
-        } else await db.query('DELETE FROM settings WHERE key=$1', [key]);
-        await audit(u.id, 'upload.destination', b.card, { configured: Boolean(folderId) }, db);
+        const previous = (await db.query('SELECT value FROM settings WHERE key=$1', [key])).rows[0]
+          ?.value;
+        const maxFileBytes = uploadLimit(b.card, b.maxFileBytes ?? previous?.maxFileBytes);
+        await db.query(
+          'INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+          [key, JSON.stringify({ folderId, maxFileBytes })],
+        );
+        await audit(
+          u.id,
+          'upload.destination',
+          b.card,
+          { configured: Boolean(folderId), maxFileBytes },
+          db,
+        );
       });
       return Response.json({
         ok: true,
-        message: folderId ? 'Upload destination saved.' : 'Default storage restored.',
+        message: folderId
+          ? 'Upload settings saved.'
+          : 'Upload settings saved. Default storage applies.',
       });
     }
     if (b.action === 'saveIBlock' || b.action === 'requestIBlockUnlock') {
@@ -648,13 +669,12 @@ export async function POST(req: Request) {
         const memberZone =
           (await db.query('SELECT timezone FROM members WHERE id=$1', [log.member_id])).rows[0]
             ?.timezone || 'Asia/Manila';
-        const graceReview =
-          (
-            await db.query(
-              "SELECT max(expires_at) AS expires_at FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND status='used' AND expires_at>now()",
-              [log.member_id, log.habit, log.period],
-            )
-          ).rows[0]?.expires_at;
+        const graceReview = (
+          await db.query(
+            "SELECT max(expires_at) AS expires_at FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND status='used' AND expires_at>now()",
+            [log.member_id, log.habit, log.period],
+          )
+        ).rows[0]?.expires_at;
         const reviewed = await db.query(
           'SELECT DISTINCT stage FROM reviews WHERE log_id=$1 AND version=$2 AND stage IS NOT NULL',
           [log.id, log.version],
@@ -666,7 +686,9 @@ export async function POST(req: Request) {
           reviewed_stages: reviewed.rows.map((r: any) => r.stage),
         };
         const now = new Date();
-        const stage = stages.find((s) => (!b.stage || s === b.stage) && canDecideReview(entry, s, now));
+        const stage = stages.find(
+          (s) => (!b.stage || s === b.stage) && canDecideReview(entry, s, now),
+        );
         if (!stage) fail('This review window is closed. The record is read-only.', 403);
         let received = null;
         if (log.habit === 'iTithes' && b.decision === 'confirmed') {

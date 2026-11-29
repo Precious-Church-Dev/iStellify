@@ -91,3 +91,12 @@ CREATE TABLE IF NOT EXISTS card_iblocks (
 ALTER TABLE attachments ADD COLUMN IF NOT EXISTS upload_habit TEXT;
 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS stage TEXT CHECK(stage IN ('leader','groupAuditor','churchAuditor'));
 CREATE INDEX IF NOT EXISTS reviews_log_version_stage_idx ON reviews(log_id,version,stage);
+CREATE TABLE IF NOT EXISTS attachment_uploads (
+ id TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES members(id), owner_id TEXT NOT NULL REFERENCES members(id),
+ name TEXT NOT NULL, mime TEXT NOT NULL, total_bytes BIGINT NOT NULL CHECK(total_bytes>0 AND total_bytes<=10000000000),
+ received_bytes BIGINT NOT NULL DEFAULT 0, drive_session TEXT, drive_name TEXT NOT NULL,
+ lease_token TEXT, lease_until TIMESTAMPTZ, completed_at TIMESTAMPTZ,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL DEFAULT now()+interval '24 hours'
+);
+CREATE INDEX IF NOT EXISTS attachment_uploads_owner ON attachment_uploads(owner_id,expires_at);
+ALTER TABLE attachment_uploads ADD COLUMN IF NOT EXISTS upload_habit TEXT NOT NULL DEFAULT 'iNote';

@@ -248,11 +248,17 @@ export default function Workspace() {
     ['pointerdown', 'keydown', 'scroll'].forEach((x) =>
       window.addEventListener(x, activity, { passive: true }),
     );
+    // A transfer is active work even when the member is waiting for its progress.
+    const uploadActivity = () => {
+      lastActivity.current = Date.now();
+    };
+    window.addEventListener('istelli-upload-activity', uploadActivity);
     const interval = setInterval(() => {
       if (Date.now() - lastActivity.current >= 300000) expire();
     }, 1000);
     return () => {
       clearInterval(interval);
+      window.removeEventListener('istelli-upload-activity', uploadActivity);
       ['pointerdown', 'keydown', 'scroll'].forEach((x) => window.removeEventListener(x, activity));
     };
   }, [expire]);
