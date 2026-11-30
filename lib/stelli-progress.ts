@@ -18,7 +18,7 @@ export async function memberDailyProgress(memberId: string, timezone: string, no
       `SELECT c.id, plan.config FROM commitments c
        JOIN LATERAL (SELECT config FROM life_configs WHERE card_id=c.id AND effective_day<=$2
          ORDER BY effective_day DESC,revision DESC LIMIT 1) plan ON true
-       WHERE c.member_id=$1 AND c.life_type IS NOT NULL AND c.start_date<=$2
+       WHERE c.member_id=$1 AND c.life_type IS NOT NULL AND c.archived=false AND c.start_date<=$2
          AND (c.life_end IS NULL OR c.life_end>=$2)
          AND NOT EXISTS(SELECT 1 FROM life_pauses p WHERE p.card_id=c.id AND p.start_day<=$2 AND (p.end_day IS NULL OR p.end_day>$2))`,
       [memberId, day],

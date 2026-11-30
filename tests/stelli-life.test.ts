@@ -5,6 +5,7 @@ import {
   type LifeData,
 } from '../lib/stelli-life.ts';
 import { dailyStreak, lifeStreak } from '../lib/stelli-streaks.ts';
+import { lifeAdditionOpen, lifeChangeMode } from '../lib/stelli-life-rollout.ts';
 
 const zone = 'Asia/Taipei';
 const newConfig = (type: string, data: LifeData = {}) => lifeConfig(type, {
@@ -12,6 +13,19 @@ const newConfig = (type: string, data: LifeData = {}) => lifeConfig(type, {
   dueDay: 1, success: 'Track the configured activity', ...data,
 }, zone, null);
 const now = new Date('2026-12-06T20:00:00+08:00');
+
+test('the November 30 setup day ends at Taipei midnight and new cards return to Sundays', () => {
+  const early = new Date('2026-11-29T15:59:59Z');
+  const start = new Date('2026-11-29T16:00:00Z');
+  const last = new Date('2026-11-30T15:59:59Z');
+  const lock = new Date('2026-11-30T16:00:00Z');
+  assert.equal(lifeChangeMode(early), 'previous');
+  assert.equal(lifeAdditionOpen(start, 'America/New_York', true), true);
+  assert.equal(lifeAdditionOpen(last, 'America/New_York', true), true);
+  assert.equal(lifeChangeMode(lock), 'justification');
+  assert.equal(lifeAdditionOpen(lock, zone, false), false);
+  assert.equal(lifeAdditionOpen(new Date('2026-12-06T05:00:00Z'), zone, true), true);
+});
 
 test('configured weekdays, one monthly due date, and local closing boundaries', () => {
   assert.equal(LIFE_CATALOG.length, 18);

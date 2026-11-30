@@ -1,8 +1,30 @@
 import { migrate, database, query, transaction } from '../lib/db.mjs';
 import { submissionStars } from '../lib/card-blocks.ts';
 import { FCG_CARE_CODE_PATTERN, SERVANT_VERIFIED_CARDS } from '../lib/prd223.ts';
+import { lifeResetKey } from '../lib/stelli-life-rollout.ts';
 
 await migrate();
+await transaction(async (db) => {
+  const marker = await db.query(
+    "INSERT INTO settings(key,value) VALUES($1,'{}') ON CONFLICT(key) DO NOTHING RETURNING key",
+    [lifeResetKey],
+  );
+  if (!marker.rows.length) return;
+
+  const result = await db.query(
+    'UPDATE commitments SET archived=true WHERE archived=false RETURNING life_type',
+  );
+  const managed = result.rows.filter((row) => row.life_type !== null).length;
+  await db.query(
+    'UPDATE settings SET value=$2 WHERE key=$1',
+    [lifeResetKey, JSON.stringify({ managed, legacy: result.rows.length - managed })],
+  );
+  await db.query(
+    "INSERT INTO audit_events(id,action,target,detail) VALUES($1,'life.rollout.archive','StelliLife',$2)",
+    [lifeResetKey, JSON.stringify({ reason: 'Archived ' + result.rows.length + ' cards for the November 30 rollout.' })],
+  );
+  console.log('Archived existing StelliLife cards for the new library.');
+});
 await query(
   `UPDATE logs l SET status='confirmed'
    WHERE l.status='pending' AND l.habit=ANY($1::text[])

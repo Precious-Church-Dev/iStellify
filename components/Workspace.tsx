@@ -742,7 +742,8 @@ export default function Workspace() {
               )}
               </>}
               {s.life?.enabled ? <StelliLife state={s} date={activeDate} now={now} onBaseline={() => go('goals')} act={act} />
-                : <section className="panel"><h2>Custom StelliCard</h2><CommitmentForm subject={s.subject.id} act={act} /></section>}
+                : s.life?.legacyReset ? <p className="muted">StelliLife setup is temporarily unavailable.</p>
+                  : <section className="panel"><h2>Custom StelliCard</h2><CommitmentForm subject={s.subject.id} act={act} /></section>}
             </>
           )}
           {view === 'groups' && (
@@ -1473,6 +1474,7 @@ export default function Workspace() {
                         <th>Actor</th>
                         <th>Action</th>
                         <th>Target</th>
+                        <th>Reason</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1482,6 +1484,7 @@ export default function Workspace() {
                           <td>{a.pcm}</td>
                           <td>{a.action}</td>
                           <td className="truncate">{a.target}</td>
+                          <td>{a.reason || '—'}</td>
                         </tr>
                       ))}
                     </tbody>

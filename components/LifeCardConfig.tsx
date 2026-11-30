@@ -68,9 +68,9 @@ function IntakePlan({ type, values, onChange }: { type: string; values: IntakeIt
 
 export type Configure = { type: string; id?: string; revision?: number; request: string; config?: LifeConfig };
 export default function LifeCardConfig({
-  selected, zone, canSave, override, hasBaseline, onBaseline, close, act,
+  selected, zone, canSave, needsReason, override, hasBaseline, onBaseline, close, act,
 }: {
-  selected: Configure; zone: string; canSave: boolean;
+  selected: Configure; zone: string; canSave: boolean; needsReason: boolean;
   override?: { category?: string; cadences?: Cadence[] };
   hasBaseline: boolean; onBaseline: () => void; close: () => void; act: (body: any) => Promise<any>;
 }) {
@@ -103,9 +103,13 @@ export default function LifeCardConfig({
     event.preventDefault();
     const draft = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'draft';
     const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (!draft && needsReason && !String(fields.reason ?? '').trim()) {
+      setError('Enter a reason for unlocking this card.');
+      return;
+    }
     setError(''); setBusy(true);
     try {
-      await act({ action: draft ? 'lifeDraft' : 'lifeConfigure', ...selected,
+      await act({ action: draft ? 'lifeDraft' : 'lifeConfigure', ...selected, reason: fields.reason,
         config: { ...fields, cadence, days, dueDay, time: tracker === 'avoid' ? '' : time,
           meals, items, exercises, rule, optional, healthy: fields.healthy === 'on',
           privateLabel: fields.privateLabel === 'on', target: tracker === 'fast' ? Math.round(Number(target) * 60) : target } });
@@ -170,6 +174,9 @@ export default function LifeCardConfig({
         {missingBaseline && <div className="wide"><p>A StelliBase weight measurement is needed before activating this card.</p>
           <button type="button" className="text-button" onClick={onBaseline}>Open StelliBase</button></div>}
         {error && <p className="error wide" role="alert">{error}</p>}
+        {needsReason && <label className="wide">Reason for unlocking this card
+          <textarea name="reason" maxLength={500} rows={3} />
+        </label>}
         {!canSave && <p className="fine-print wide">Save a draft now and confirm it on Sunday from 1:00 to 3:00 PM ({zone}).</p>}
         <div className="inline-actions wide">
           <button className="button primary" disabled={busy || !canSave || missingBaseline || !cadences.length}>Save commitment</button>

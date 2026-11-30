@@ -6,9 +6,11 @@ import { iBlockWindowOpen } from '@/lib/card-blocks';
 import { weekStart } from '@/lib/domain';
 import {
   LIFE_CATALOG, lifeDeadline, lifeOpen, lifePeriod, lifeScheduled, template, trackerFor, weekdays,
+  legacyLifeLabel,
   type LifeConfig, type LifeEntry,
 } from '@/lib/stelli-life';
 import { configFor, lifeStreak } from '@/lib/stelli-streaks';
+import { lifeAdditionOpen, lifeChangeMode } from '@/lib/stelli-life-rollout';
 import type { ManagedCard } from '@/lib/stelli-life-service';
 import LifeCardConfig, { type Configure } from './LifeCardConfig';
 import LifeActivity from './LifeActivity';
@@ -60,11 +62,16 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
   const [logging, setLogging] = useState<{ card: string; day: string; period?: string } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  const [removing, setRemoving] = useState<string | null>(null);
   const today = state.today as string;
   const zone = state.timezone as string;
-  const canChange = iBlockWindowOpen(now, zone) || !life.hasHistory;
-  const active = cards.filter((card) => !card.ends || card.ends >= today);
-  const archived = cards.filter((card) => card.ends && card.ends < today);
+  const mode = lifeChangeMode(now);
+  const needsReason = mode === 'justification';
+  const canAdd = lifeAdditionOpen(now, zone, life.hasHistory);
+  const canEdit = mode !== 'previous' || iBlockWindowOpen(now, zone);
+  const canResume = mode === 'open' || iBlockWindowOpen(now, zone);
+  const active = cards.filter((card) => !card.archived && (!card.ends || card.ends >= today));
+  const archived = cards.filter((card) => card.archived || (card.ends && card.ends < today));
   const week = weekStart(date);
   const dayOfWeek = localClock(now, zone).weekday;
   const nextChange = addDays(weekStart(today), dayOfWeek !== 0 || localClock(now, zone).minutes >= 15 * 60 ? 7 : 0);
@@ -72,7 +79,7 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
   const selectedEntry = selected && logging ? selected.logs.find((entry) => entry.period === logging.period) : undefined;
   const selectedConfig = selected && logging ? entryConfig(selected, selectedEntry, logging.day) : undefined;
   function canLog(card: ManagedCard, day: string, config: LifeConfig, entry?: LifeEntry) {
-    return day >= card.start && (!card.ends || day <= card.ends || Boolean(entry)) &&
+    return !card.archived && day >= card.start && (!card.ends || day <= card.ends || Boolean(entry)) &&
       !card.pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end)) &&
       (lifeScheduled(config, day) || trackerFor(card.life_type) === 'intake' ||
         card.life_type === 'iNap') &&
@@ -92,6 +99,7 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
     setBusy(card.id); setError('');
     try {
       await act({ action, id: card.id, ...extra });
+      if (action === 'lifeRemove') setRemoving(null);
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
   function showCard(card: ManagedCard) {
@@ -154,21 +162,44 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
           })}>{log.period} · {log.data.summary}</button>
         </li>)}</ul>
       </details>}
-      {(!card.ends || card.ends >= today) && <div className="inline-actions spaced">
-        {!card.paused && <button className="text-button" type="button" onClick={() => openConfig(card.life_type, card)}>Configure</button>}
-        <button className="text-button" type="button" disabled={Boolean(busy) || (!canChange && card.paused)}
+      {!card.archived && (!card.ends || card.ends >= today) && <div className="inline-actions spaced">
+        {!card.paused && <button className="text-button" type="button" onClick={() => openConfig(card.life_type, card)}>
+          {needsReason ? 'Unlock and edit' : 'Configure'}
+        </button>}
+        <button className="text-button" type="button" disabled={Boolean(busy) || (!canResume && card.paused)}
           onClick={() => change(card, 'lifePause', { resume: card.paused })}>{card.paused ? 'Resume' : 'Pause'}</button>
-        <button className="text-button" type="button" disabled={Boolean(busy) || !canChange}
-          onClick={() => change(card, 'lifeRemove', { cancel: Boolean(card.ends) })}>{card.ends ? 'Cancel removal' : 'Remove card'}</button>
+        <button className="text-button" type="button" disabled={Boolean(busy) || !canEdit}
+          onClick={() => needsReason ? setRemoving(card.id) : change(card, 'lifeRemove', { cancel: Boolean(card.ends) })}>
+          {card.ends ? 'Cancel removal' : 'Remove card'}
+        </button>
       </div>}
+      {removing === card.id && !card.archived && <form className="panel spaced" onSubmit={(event) => {
+        event.preventDefault();
+        const reason = String(new FormData(event.currentTarget).get('reason') || '');
+        if (!reason.trim()) {
+          setError('Enter a reason for changing this locked card.');
+          return;
+        }
+        void change(card, 'lifeRemove', { cancel: Boolean(card.ends), reason });
+      }}>
+        <label>{card.ends ? 'Reason for canceling removal' : 'Reason for removing this card'}
+          <textarea name="reason" required rows={3} maxLength={500} autoFocus />
+        </label>
+        <div className="inline-actions">
+          <button className="button primary" disabled={Boolean(busy)}>{card.ends ? 'Confirm cancellation' : 'Remove card'}</button>
+          <button className="text-button" type="button" onClick={() => setRemoving(null)}>Keep card as is</button>
+        </div>
+      </form>}
     </section>;
   }
   return <>
     <div className="section-heading">
       <div>
         <h2>Your StelliCards</h2>
-        <p className="muted">Changes open Sundays from 1:00 to 3:00 PM ({zone}).</p>
-        {!canChange && <p className="fine-print">Next change window {nextChange} at 1:00 PM.</p>}
+        <p className="muted">{mode === 'open' ? 'Add, edit, or remove cards today, November 30, through midnight Taipei time.'
+          : needsReason ? 'Add cards on Sundays from 1:00 to 3:00 PM (' + zone + '). Give a reason to unlock and edit or remove a card.'
+            : 'Changes open Sundays from 1:00 to 3:00 PM (' + zone + ').'}</p>
+        {!canAdd && <p className="fine-print">Next time to add cards is {nextChange} at 1:00 PM.</p>}
       </div>
       <button type="button" className="button primary" onClick={() => openConfig('custom')}><Plus size={16} />Create Custom StelliCard</button>
     </div>
@@ -196,8 +227,16 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
         ))}
       </div>
     </details>
-    {archived.length > 0 && <details className="panel"><summary>Archived commitments</summary>{archived.map(showCard)}</details>}
-    {configuring && <LifeCardConfig key={configuring.request} selected={configuring} zone={zone} canSave={canChange}
+    {(archived.length > 0 || life.legacyArchive.length > 0) && <details className="panel">
+      <summary>Archived commitments</summary>
+      {archived.map(showCard)}
+      {life.legacyArchive.map((card: { habit: string; logs: { day: string; status: string }[] }, index: number) => <details key={index}>
+        <summary>{legacyLifeLabel(card.habit)}</summary>
+        <ul>{card.logs.map((log) => <li key={log.day}>{log.day} · {log.status === 'confirmed' ? 'Completed' : log.status}</li>)}</ul>
+      </details>)}
+    </details>}
+    {configuring && <LifeCardConfig key={configuring.request} selected={configuring} zone={zone}
+      canSave={configuring.id ? canEdit : canAdd} needsReason={Boolean(configuring.id) && needsReason}
       override={life.overrides[configuring.type]} hasBaseline={life.baselines.length > 0} onBaseline={onBaseline}
       close={() => setConfiguring(null)} act={act} />}
     {logging && selected && selectedConfig && <LifeActivity key={selected.id + ':' + logging.day} type={selected.life_type}

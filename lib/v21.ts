@@ -3,6 +3,7 @@ import { iBlockUnlockLabel } from './card-blocks';
 import { audit, HttpError, memberships, token } from './security';
 import { cardPeriod, localClock, submissionOpen, validTimezone, LIFE_CARDS } from './cards';
 import { guideLink, template } from './stelli-life';
+import { legacyLifeReset } from './stelli-life-service';
 import { iBlockWindowOpen } from './card-blocks';
 import { DAILY, WEEKLY, MONTHLY, validDay } from './domain';
 
@@ -449,6 +450,7 @@ export async function v21Action(
       await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
       const history = await db.query('SELECT habit,archived FROM commitments WHERE member_id=$1', [subject.id]);
       if (history.rows.some((item: any) => item.habit === preset[0] && !item.archived)) return;
+      if (await legacyLifeReset(db)) deny('Use the new StelliCard Library or Create Custom StelliCard.', 403);
       if (history.rows.length && !iBlockWindowOpen(new Date(), zone))
         deny('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
       const day = localClock(new Date(), zone).day;

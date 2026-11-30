@@ -11,15 +11,20 @@ import {
   eventBalance, lifePolicy, lightStreaks, reconcileStreak, syncFragmentTotal, type LifePolicy,
 } from './stelli-rewards';
 import { configFor, lifeStreak, type ConfigVersion } from './stelli-streaks';
+import { lifeAdditionOpen, lifeChangeMode, lifeResetKey } from './stelli-life-rollout';
 
 export type ManagedCard = {
   id: string; life_type: string; start: string; ends: string | null; paused: boolean;
+  archived: boolean;
   pausedFrom: string | null; versions: ConfigVersion[]; logs: LifeEntry[];
   pauses: { start: string; end: string | null }[];
 };
 type Baseline = { id: string; weight: number; day: string };
 
 function deny(message: string, status = 400): never { throw new HttpError(status, message); }
+export async function legacyLifeReset(db = { query }) {
+  return Boolean((await db.query('SELECT 1 FROM settings WHERE key=$1', [lifeResetKey])).rows.length);
+}
 async function getBaselines(db: any, member: string): Promise<Baseline[]> {
   const { rows } = await db.query(
     "SELECT id,data->>'weight' AS weight,data->>'measuredOn' AS day FROM personal_items WHERE member_id=$1 AND kind='assessment' AND data->>'weight' IS NOT NULL ORDER BY data->>'measuredOn' DESC,created_at DESC",
@@ -62,14 +67,15 @@ export async function lifeSnapshot(member: string, today: string, privateAllowed
   const data = {
     enabled, lightStreaks: streaks,
     milestones: milestones.rows.filter((row: any) => privateAllowed || DAILY.includes(row.card_id)),
-    policy, overrides, hasHistory: false,
+    policy, overrides, hasHistory: false, legacyReset: await legacyLifeReset(),
     cards: [] as ManagedCard[], baselines: [] as Baseline[],
     drafts: [] as { draft_id: string; spec: any }[],
+    legacyArchive: [] as { habit: string; logs: { day: string; status: string }[] }[],
   };
   if (!enabled || !privateAllowed) return data;
   const [cards, baselines, drafts] = await Promise.all([
     db.query(
-      'SELECT id,life_type,start_date::text AS start,life_end::text AS ends,life_paused AS paused,life_paused_from::text AS "pausedFrom" FROM commitments WHERE member_id=$1 AND life_type IS NOT NULL ORDER BY start_date DESC,habit',
+      'SELECT id,life_type,archived,start_date::text AS start,life_end::text AS ends,life_paused AS paused,life_paused_from::text AS "pausedFrom" FROM commitments WHERE member_id=$1 AND life_type IS NOT NULL ORDER BY start_date DESC,habit',
       [member],
     ),
     getBaselines(db, member),
@@ -91,13 +97,36 @@ export async function lifeSnapshot(member: string, today: string, privateAllowed
   }
   data.hasHistory = Boolean((await db.query('SELECT 1 FROM commitments WHERE member_id=$1 LIMIT 1', [member])).rows.length);
   data.baselines = baselines;
-  data.drafts = drafts.rows;
+  data.drafts = drafts.rows.filter((draft: any) => !draft.spec.id ||
+    data.cards.some((card) => card.id === draft.spec.id && !card.archived));
+  if (data.legacyReset) {
+    const legacy = await db.query(
+      `SELECT c.id,c.habit,l.period AS day,l.status FROM commitments c
+       JOIN logs l ON l.habit=c.id AND l.member_id=c.member_id
+       WHERE c.member_id=$1 AND c.life_type IS NULL AND c.archived ORDER BY l.period DESC`,
+      [member],
+    );
+    const byCard = new Map<string, { habit: string; logs: { day: string; status: string }[] }>();
+    for (const row of legacy.rows) {
+      if (!byCard.has(row.id)) byCard.set(row.id, { habit: row.habit, logs: [] });
+      byCard.get(row.id)!.logs.push({ day: row.day, status: row.status });
+    }
+    data.legacyArchive = [...byCard.values()];
+  }
   return data;
 }
 
 function unlessWindow(now: Date, zone: string) {
-  if (!iBlockWindowOpen(now, zone))
+  if (lifeChangeMode(now) !== 'open' && !iBlockWindowOpen(now, zone))
     deny('StelliLife changes are open Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
+}
+function changeReason(raw: unknown, now: Date, zone: string) {
+  const mode = lifeChangeMode(now);
+  const reason = typeof raw === 'string' ? raw.trim() : '';
+  if (reason.length > 500) deny('Keep your reason under 500 characters.');
+  if (mode === 'justification' && !reason) deny('Enter a reason for changing this locked card.');
+  if (mode === 'previous') unlessWindow(now, zone);
+  return reason;
 }
 function validated<T>(fn: () => T): T {
   try { return fn(); } catch (e) { deny((e as Error).message); }
@@ -157,10 +186,11 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
     const ownId = typeof b.id === 'string' ? b.id : '';
     const card = ownId ? (await db.query(
-      'SELECT id,life_type,start_date::text AS start,life_end::text AS ends,life_paused AS paused,life_paused_from::text AS "pausedFrom" FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NOT NULL',
+      'SELECT id,life_type,archived,start_date::text AS start,life_end::text AS ends,life_paused AS paused,life_paused_from::text AS "pausedFrom" FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NOT NULL',
       [ownId, subject.id],
     )).rows[0] : null;
     if (ownId && !card) deny('This commitment belongs to another member or is unavailable.', 404);
+    if (card?.archived) deny('This archived card is read-only.', 403);
     if (b.action === 'lifeDiscardDraft') {
       await db.query('DELETE FROM life_change_drafts WHERE member_id=$1 AND draft_id=$2', [subject.id, b.draftId]);
       return response('Draft discarded.');
@@ -195,7 +225,9 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
         return response('Draft saved. Confirm during the Sunday change window.');
       }
       const existing = (await db.query('SELECT id FROM commitments WHERE member_id=$1 LIMIT 1', [subject.id])).rows.length > 0;
-      if (card || existing) unlessWindow(now, zone);
+      const reason = card ? changeReason(b.reason, now, zone) : '';
+      if (!card && !lifeAdditionOpen(now, zone, existing))
+        deny('Add cards on Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
       const revision = (versions[0]?.revision ?? 0) + 1;
       if (card && b.revision !== versions[0]?.revision) deny('This commitment changed. Reopen its configuration.', 409);
       let effective = prior && (prior.cadence === 'monthly' || config.cadence === 'monthly')
@@ -211,7 +243,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       await db.query('INSERT INTO life_configs(card_id,effective_day,revision,config) VALUES($1,$2,$3,$4)',
         [id, effective, revision, JSON.stringify(config)]);
       await db.query('DELETE FROM life_change_drafts WHERE member_id=$1 AND draft_id=$2', [subject.id, request]);
-      await audit(actor.id, 'life.configuration', id, { revision, effective }, db);
+      await audit(actor.id, 'life.configuration', id, { revision, effective, ...(reason ? { reason } : {}) }, db);
       return response('Commitment saved. Effective ' + effective + '.', id);
     }
     if (!card) deny('Choose an active or historical StelliLife commitment.', 404);
@@ -220,13 +252,18 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     if (!active) deny('This commitment is unavailable.', 404);
     if (b.action === 'lifeRemove' || b.action === 'lifePause') {
       if (b.action === 'lifeRemove') {
-        unlessWindow(now, zone);
+        const reason = changeReason(b.reason, now, zone);
         if (card.ends && card.ends < today) deny('This commitment has already ended.', 409);
+        if (b.cancel !== true && lifeChangeMode(now) !== 'previous') {
+          await db.query('UPDATE commitments SET archived=true WHERE id=$1', [card.id]);
+          await audit(actor.id, 'life.removal', card.id, { archived: true, ...(reason ? { reason } : {}) }, db);
+          return response('Card removed. Past entries stay available.');
+        }
         const ends = b.cancel === true ? null : active.cadence === 'weekly'
           ? addDays(weekStart(today), 6) : active.cadence === 'monthly'
             ? addDays(nextMonth(today), -1) : addDays(today, -1);
         await db.query('UPDATE commitments SET life_end=$2 WHERE id=$1', [card.id, ends]);
-        await audit(actor.id, 'life.removal', card.id, { ends }, db);
+        await audit(actor.id, 'life.removal', card.id, { ends, ...(reason ? { reason } : {}) }, db);
         return response(ends ? 'Removal saved. Past entries stay available.' : 'Scheduled removal canceled.');
       }
       if (b.resume === true) unlessWindow(now, zone);

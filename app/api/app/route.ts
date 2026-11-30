@@ -1,6 +1,6 @@
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
-import { lifeAction, lifeSnapshot } from '@/lib/stelli-life-service';
+import { legacyLifeReset, lifeAction, lifeSnapshot } from '@/lib/stelli-life-service';
 import { lifePolicy, lightStreaks, reconcileStreak, syncFragmentTotal } from '@/lib/stelli-rewards';
 import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
 import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
@@ -230,7 +230,10 @@ export async function GET(req: Request) {
           memberships: await run('SELECT * FROM memberships'),
           guardians: await run('SELECT guardian_id,child_id,consent_at FROM guardian_links'),
           audit: await run(
-            'SELECT a.action,a.target,a.created_at,m.pcm FROM audit_events a LEFT JOIN members m ON m.id=a.actor_id ORDER BY a.created_at DESC LIMIT 30',
+            `SELECT a.action,a.target,a.created_at,m.pcm,
+              CASE WHEN a.action IN ('life.configuration','life.removal','life.rollout.archive')
+                THEN a.detail->>'reason' END AS reason
+              FROM audit_events a LEFT JOIN members m ON m.id=a.actor_id ORDER BY a.created_at DESC LIMIT 30`,
           ),
         }
       : null;
@@ -912,6 +915,7 @@ export async function POST(req: Request) {
         fail('Choose a valid custom schedule.');
       await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        if (await legacyLifeReset(db)) fail('Use the new StelliCard Library or Create Custom StelliCard.', 403);
         const history = await db.query('SELECT 1 FROM commitments WHERE member_id=$1 LIMIT 1', [subject.id]);
         if (history.rows.length && !iBlockWindowOpen(new Date(), zone))
           fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
@@ -928,7 +932,7 @@ export async function POST(req: Request) {
     }
     if (b.action === 'archiveCommitment') {
       const rows = await run(
-        'SELECT id,lock_until::text AS lock_until FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NULL',
+        'SELECT id,lock_until::text AS lock_until FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NULL AND archived=false',
         [b.id, subject.id],
       );
       if (!rows.length) fail('Habit not found.', 404);
