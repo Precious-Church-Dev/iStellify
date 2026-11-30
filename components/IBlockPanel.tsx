@@ -95,10 +95,18 @@ export default function IBlockPanel({
       </aside>
       <div>
         <form
-          key={block ? block.duration + '/' + block.plannedTime : 'initial'}
+          key={block ? block.duration + '/' + block.plannedTime + '/' + block.plannedDay : 'initial'}
           onSubmit={(event) => submit(event, 'saveIBlock')}
         >
           <div className="form-grid">
+            {habit === 'iTithes' && (
+              <label>Scheduled submission day
+                <select name="plannedDay" defaultValue={block?.plannedDay ?? 'Sunday'} disabled={!editable || busy}>
+                  <option>Saturday</option><option>Sunday</option>
+                </select>
+                <small>Sunday completion target is 7:00 AM.</small>
+              </label>
+            )}
             <label>
               iBlock A · Planned minutes
               <input
@@ -113,12 +121,12 @@ export default function IBlockPanel({
               />
             </label>
             <label>
-              iBlock B · Scheduled start time
+              {habit === 'iTithes' ? 'iBlock B · Scheduled submission time' : 'iBlock B · Scheduled start time'}
               <input
                 name="plannedTime"
                 type="time"
                 required
-                defaultValue={block?.plannedTime ?? ''}
+                defaultValue={block?.plannedTime ?? (habit === 'iTithes' ? '07:00' : '')}
                 disabled={!editable || busy}
               />
             </label>

@@ -14,6 +14,7 @@ import {
 import { weekStart } from '@/lib/domain';
 import IBlockPanel from './IBlockPanel';
 import CardAttachment from './CardAttachment';
+import { acceptsAttachment } from '@/lib/upload-destinations';
 import {
   cardIBlock,
   displayBlockTime,
@@ -440,7 +441,7 @@ export default function WeeklyCard({
                 </tbody>
               </table>
             </div>
-            <label>
+            {acceptsAttachment(habit) && <label>
               Additional iAct actions · one per line
               <textarea
                 rows={2}
@@ -449,7 +450,7 @@ export default function WeeklyCard({
                 disabled={!editable}
                 onChange={(e) => update(selected, 'extraActions', e.target.value)}
               />
-            </label>
+            </label>}
             <label>
               {habit === 'iRead' ? 'Devotional Journal' : 'Journal'} · {selected} · private
               <textarea
@@ -460,7 +461,7 @@ export default function WeeklyCard({
                 onChange={(e) => update(selected, 'notes', e.target.value)}
               />
             </label>
-            <CardAttachment
+            {acceptsAttachment(habit) && <CardAttachment
               habit={habit}
               subject={state.subject.id}
               disabled={!editable || busy}
@@ -472,7 +473,7 @@ export default function WeeklyCard({
                   [selected]: { ...values(selected), ...prior[selected], attachmentId: value },
                 }))
               }
-            />
+            />}
             <p className="fine-print">
               {state.timezone} · Daily habits open only for today; weekly and monthly habits open
               for their current period. Past periods without a log show No Submission / Absent.

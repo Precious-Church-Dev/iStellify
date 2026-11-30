@@ -1,6 +1,7 @@
 import { DAILY, MONTHLY, WEEKLY } from './domain.ts';
+import { RESTRICTED_ATTACHMENT_CARDS } from './prd223.ts';
 
-export const UPLOAD_CARDS = [...DAILY, ...WEEKLY, ...MONTHLY, 'StelliLife'];
+export const UPLOAD_CARDS = [...DAILY, ...WEEKLY, ...MONTHLY, 'StelliLife'].filter(acceptsAttachment);
 
 export function uploadDestinationKey(card: string) {
   return 'uploads.destination:' + card;
@@ -25,6 +26,12 @@ export function attachmentRequirement(habit: string, data: Record<string, unknow
     return 'Upload your written iNote before submitting.';
   if (habit === 'iSpeak' && data.answerMode === 'written')
     return 'Upload your written answer before submitting.';
-  if (habit === 'iTithes' && (data.method === 'E-Wallet' || data.method === 'Bank Transfer'))
-    return 'Upload a transaction screenshot before submitting.';
+}
+
+export function acceptsAttachment(habit: string) {
+  return !RESTRICTED_ATTACHMENT_CARDS.includes(habit);
+}
+
+export function imageEvidence(habit: string) {
+  return ['iNote', 'iSpeak', 'iTithes'].includes(habit);
 }

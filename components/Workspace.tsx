@@ -1,5 +1,7 @@
 'use client';
 import WeeklyCard from './WeeklyCard';
+import PhysicalCard from './PhysicalCard';
+import { FLEXIBLE_PHYSICAL_CARDS, REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS } from '@/lib/prd223';
 import Profile from './Profile';
 import RosterGenderImport from './RosterGenderImport';
 import UploadSettings from './UploadSettings';
@@ -318,6 +320,9 @@ export default function Workspace() {
     s.logs.find(
       (l: any) => l.habit === habit && l.period === cardPeriod(habit, activeDate, frequency),
     );
+  const physicalCommitment = s.commitments.find(
+    (commitment: any) => commitment.id === modal?.habit && FLEXIBLE_PHYSICAL_CARDS.includes(commitment.habit),
+  );
   const dayDone = DAILY.filter((h) => entry(h) && entry(h).status !== 'draft').length,
     weekDone = allHabits.filter(
       (h) => WEEKLY.includes(h) && entry(h) && entry(h).status !== 'draft',
@@ -974,6 +979,7 @@ export default function Workspace() {
                   'testing',
                   'import',
                   'uploads',
+                  'questions',
                   'groups',
                   'guardians',
                   'exceptions',
@@ -992,6 +998,22 @@ export default function Workspace() {
                   </button>
                 ))}
               </div>
+              {adminTab === 'questions' && s.admin && (
+                <section className="panel">
+                  <h2>Publish card questions</h2>
+                  <SimpleForm label="Publish question" onSubmit={(values) =>
+                    act({ action: 'question', ...values })}>
+                    <label>Card
+                      <select name="card">
+                        <option value="iSpeak">iSpeak weekly question</option>
+                        <option value="iShare">iShare monthly Huddle question</option>
+                      </select>
+                    </label>
+                    <label>Any date in the target period <input type="date" name="date" defaultValue={s.today} required /></label>
+                    <label>Question <textarea name="question" maxLength={4000} required /></label>
+                  </SimpleForm>
+                </section>
+              )}
               {adminTab === 'testing' && (
                 <section className="panel">
                   <h2>Bulk temporary testing password</h2>
@@ -1528,7 +1550,12 @@ export default function Workspace() {
           progressDay === clock.day && s.dailyProgress.hasCompletedHabitsToday,
         )}
       />
-      {modal?.habit &&
+      {physicalCommitment && (
+        <PhysicalCard commitment={physicalCommitment}
+          existing={entry(physicalCommitment.id, physicalCommitment.frequency)} day={activeDate}
+          today={s.today} subject={s.subject.id} act={act} onClose={() => setModal(null)} />
+      )}
+      {modal?.habit && !physicalCommitment &&
         (DAILY.includes(modal.habit) || s.commitments.some((c: any) => c.id === modal.habit)) && (
           <WeeklyCard
             {...modal}
@@ -1578,6 +1605,9 @@ export default function Workspace() {
             </header>
             <StelliLightSchedule habit={reviewing.habit} zone={reviewing.timezone || s.timezone} />
             <EntryDetails log={reviewing} />
+            {SERVANT_VERIFIED_CARDS.includes(reviewing.habit) && (
+              <p>{reviewing.servant_confirmations ?? 0} of {reviewing.servant_review_target ?? REQUIRED_SERVANT_REVIEWS} servant confirmations</p>
+            )}
             {reviewing.data.attachmentId && (
               <a
                 href={'/api/attachments?id=' + reviewing.data.attachmentId + '&preview=true'}
@@ -1683,9 +1713,11 @@ export default function Workspace() {
                   active: d.active === 'on',
                   tag: d.tag,
                   spiritualState: d.spiritualState,
+                  digitalINote: d.digitalINote === 'on',
                   roles: [
                     ...(d.admin === 'on' ? ['admin'] : []),
                     ...(d.pastor === 'on' ? ['pastor'] : []),
+                    ...(d.auditor === 'on' ? ['auditor'] : []),
                   ],
                 });
                 setModal(null);
@@ -1710,6 +1742,14 @@ export default function Workspace() {
               <label className="check-card">
                 <input name="active" type="checkbox" defaultChecked={modal.access.active} />
                 Account active
+              </label>
+              <label className="check-card">
+                <input name="digitalINote" type="checkbox" defaultChecked={modal.access.digital_inote} />
+                Allow Digital iNote for this member
+              </label>
+              <label className="check-card">
+                <input name="auditor" type="checkbox" defaultChecked={modal.access.roles.includes('auditor')} />
+                Church-level Auditor
               </label>
               <label className="check-card">
                 <input

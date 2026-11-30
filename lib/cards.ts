@@ -1,4 +1,5 @@
 import { weekStart } from './domain.ts';
+import { SERVANT_VERIFIED_CARDS } from './prd223.ts';
 import type { ReviewStage } from './domain.ts';
 
 export const READ_TYPES = [
@@ -162,18 +163,28 @@ export function canDecideReview(
     timezone?: string;
     grace_expires_at?: string;
     reviewed_stages?: ReviewStage[];
+    review_decisions?: Partial<Record<ReviewStage, string>>;
+    own_review_stages?: ReviewStage[];
   },
   stage: ReviewStage,
   now: Date,
 ) {
   if (log.status === 'draft') return false;
-  const hasReview = log.reviewed_stages?.includes(stage) ?? false;
-  if (log.status !== 'pending' && !hasReview && stage !== 'churchAuditor') return false;
+  if (stage === 'groupAuditor' && log.review_decisions?.churchAuditor) return false;
+  if (stage === 'churchAuditor' && (
+    log.review_decisions?.groupAuditor !== 'confirmed' || log.own_review_stages?.includes('groupAuditor')
+  )) return false;
+  const servantReview = stage === 'leader' && SERVANT_VERIFIED_CARDS.includes(log.habit);
+  const hasReview = log.own_review_stages?.includes(stage) ?? log.reviewed_stages?.includes(stage) ?? false;
+  if (
+    log.status !== 'pending' && !hasReview && stage !== 'churchAuditor' &&
+    !(servantReview && log.status === 'flagged')
+  ) return false;
   const phase = reviewPhase(log.habit, log.period, stage, now, log.timezone || 'Asia/Manila');
   const hasGrace = Date.parse(log.grace_expires_at || '') > now.getTime();
   return (
     phase === 'open' ||
-    (phase === 'corrections' && hasReview) ||
+    (phase === 'corrections' && (hasReview || servantReview)) ||
     (stage === 'leader' && hasGrace && phase !== 'unavailable')
   );
 }

@@ -3,7 +3,21 @@ import { memberDailyProgress } from '@/lib/stelli-progress';
 import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
 import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 import {
+  BSM_FIELDS,
+  FCG_CARE_CODE_PATTERN,
+  FLEXIBLE_PHYSICAL_CARDS,
+  PRAISE_ABSENCE_REASONS,
+  PRAISE_ATTENDANCE,
+  REQUIRED_PEER_SERVANT_REVIEWS,
+  REQUIRED_SERVANT_REVIEWS,
+  SERVANT_VERIFIED_CARDS,
+  isFcgCareGroup,
+  servantReviewStatus,
+} from '@/lib/prd223';
+import {
+  acceptsAttachment,
   attachmentRequirement,
+  imageEvidence,
   parseDriveFolder,
   UPLOAD_CARDS,
   uploadDestinationKey,
@@ -83,6 +97,16 @@ async function subjectFor(u: any, id: string) {
   if (!child.length) fail('This member is not linked to your account.', 403);
   return child[0];
 }
+// Entries submitted before this release have no stored target.
+const fcgCareGroup = `g.kind='care' AND g.code ~* '${FCG_CARE_CODE_PATTERN}'`;
+const servantReviewTarget = `CASE WHEN EXISTS (
+  SELECT 1 FROM groups g WHERE g.id=ANY(l.group_ids) AND ${fcgCareGroup}
+) THEN COALESCE(l.required_servant_reviews, CASE WHEN EXISTS (
+  SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
+  WHERE a.member_id=l.member_id AND a.group_id=ANY(l.group_ids)
+    AND ${fcgCareGroup} AND 'servant'=ANY(a.roles)
+) THEN ${REQUIRED_PEER_SERVANT_REVIEWS} ELSE ${REQUIRED_SERVANT_REVIEWS} END) END`;
+
 export async function GET(req: Request) {
   try {
     const user = await requireUser(),
@@ -103,13 +127,25 @@ export async function GET(req: Request) {
     );
     const all = await run(
       `SELECT l.*,m.name,m.nickname,m.pcm,m.timezone,
+        ${servantReviewTarget} AS servant_review_target,
         (SELECT max(expires_at) FROM unlock_requests r WHERE r.member_id=l.member_id AND r.habit=l.habit AND r.period=l.period AND r.status='used' AND r.expires_at>now()) AS grace_expires_at,
         (SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url,
         (SELECT jsonb_object_agg(stage, decision) FROM (
           SELECT DISTINCT ON (stage) stage, decision FROM reviews r
           WHERE r.log_id=l.id AND r.version=l.version AND stage IS NOT NULL
           ORDER BY stage, created_at DESC
-        ) latest) AS review_decisions
+        ) latest) AS review_decisions,
+        ARRAY(SELECT DISTINCT stage FROM reviews WHERE log_id=l.id AND version=l.version AND reviewer_id=$2 AND stage IS NOT NULL) AS own_review_stages,
+        (SELECT count(*)::int FROM (
+          SELECT DISTINCT ON (reviewer_id) decision FROM reviews
+          WHERE log_id=l.id AND version=l.version AND stage='leader'
+            AND EXISTS (
+              SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
+              WHERE a.member_id=reviewer_id AND a.group_id=ANY(l.group_ids)
+                AND ${fcgCareGroup} AND 'servant'=ANY(a.roles)
+            )
+          ORDER BY reviewer_id,created_at DESC,id DESC
+        ) votes WHERE decision='confirmed') AS servant_confirmations
       FROM logs l JOIN members m ON m.id=l.member_id
       WHERE l.period=ANY($1::text[]) AND l.status<>'draft' AND l.member_id<>$2
         AND (l.group_ids && $3::text[] OR $4::boolean OR ($5::boolean AND l.habit='iTithes'))
@@ -180,10 +216,13 @@ export async function GET(req: Request) {
           'question:' + cardPeriod('iSpeak', day),
         ])
       )[0]?.value || null;
+    const huddleQuestion = (await run('SELECT value FROM settings WHERE key=$1', [
+      'huddle:' + cardPeriod('iShare', day),
+    ]))[0]?.value || null;
     const admin = isAdmin(user)
       ? {
           members: await run(
-            'SELECT id,pcm,name,nickname,tag,email,roles,active,spiritual_state,password_hash IS NOT NULL AS activated FROM members ORDER BY pcm',
+            'SELECT id,pcm,name,nickname,tag,email,roles,active,spiritual_state,digital_inote,password_hash IS NOT NULL AS activated FROM members ORDER BY pcm',
           ),
           groups: await run('SELECT * FROM groups ORDER BY kind,code'),
           memberships: await run('SELECT * FROM memberships'),
@@ -209,6 +248,8 @@ export async function GET(req: Request) {
       commitments,
       iBlocks: await loadIBlocks(subject.id),
       question,
+      huddleQuestion,
+      digitalINote: Boolean((await run('SELECT digital_inote FROM members WHERE id=$1', [subject.id]))[0]?.digital_inote),
       admin: admin
         ? {
             ...admin,
@@ -303,22 +344,29 @@ export async function POST(req: Request) {
       if (fixedIBlock(habit)) fail('The ' + habit + ' iBlock has fixed timing.', 403);
       const isRequest = b.action === 'requestIBlockUnlock';
       const block = readIBlock(b.duration, b.plannedTime);
+      const plannedDay = habit === 'iTithes' ? b.plannedDay : null;
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
       if (isRequest && (!reason || reason.length > 4000))
         fail('Explain why the iBlock needs to change (maximum 4,000 characters).');
       if (!isRequest && !block) fail('Enter 1 to 1440 planned minutes and a valid start time.');
+      if (!isRequest && habit === 'iTithes' && (
+        !['Saturday', 'Sunday'].includes(plannedDay) ||
+        (plannedDay === 'Sunday' && block!.plannedTime >= '08:00')
+      )) fail('Schedule giving for Saturday or before Sunday 8:00 AM.');
 
       await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
         const commitment = !builtInCard(habit)
           ? (
               await db.query(
-                'SELECT duration,planned_time FROM commitments WHERE id=$1 AND member_id=$2 AND archived=false',
+                'SELECT habit,duration,planned_time FROM commitments WHERE id=$1 AND member_id=$2 AND archived=false',
                 [habit, subject.id],
               )
             ).rows[0]
           : undefined;
         if (!builtInCard(habit) && !commitment) fail('Habit is unavailable.', 404);
+        if (commitment && FLEXIBLE_PHYSICAL_CARDS.includes(commitment.habit))
+          fail('This physical card uses flexible timing.', 403);
         const now = new Date();
         const day = localClock(now, zone).day;
         const prior = cardIBlock(await loadIBlocks(subject.id, db), habit, day, commitment);
@@ -339,7 +387,8 @@ export async function POST(req: Request) {
           return;
         }
         if (!block) fail('Enter 1 to 1440 planned minutes and a valid start time.');
-        if (prior?.duration === block.duration && prior.plannedTime === block.plannedTime) return;
+        if (prior?.duration === block.duration && prior.plannedTime === block.plannedTime &&
+          (prior.plannedDay || null) === plannedDay) return;
         const grace = (
           await db.query(
             "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND status='approved' AND expires_at>now() ORDER BY reviewed_at DESC LIMIT 1 FOR UPDATE",
@@ -349,8 +398,8 @@ export async function POST(req: Request) {
         if (!canEdit && !grace)
           fail('iBlock is locked. Edit on Sunday from 1:00–3:00 PM or request an unlock.', 403);
         await db.query(
-          'INSERT INTO card_iblocks(member_id,habit,effective_day,duration,planned_time) VALUES($1,$2,$3,$4,$5) ON CONFLICT(member_id,habit,effective_day) DO UPDATE SET duration=excluded.duration,planned_time=excluded.planned_time',
-          [subject.id, habit, day, block.duration, block.plannedTime],
+          'INSERT INTO card_iblocks(member_id,habit,effective_day,duration,planned_time,planned_day) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(member_id,habit,effective_day) DO UPDATE SET duration=excluded.duration,planned_time=excluded.planned_time,planned_day=excluded.planned_day',
+          [subject.id, habit, day, block.duration, block.plannedTime, plannedDay],
         );
         if (grace)
           await db.query("UPDATE unlock_requests SET status='used' WHERE id=$1", [grace.id]);
@@ -366,6 +415,31 @@ export async function POST(req: Request) {
         day = String(b.date || localToday),
         data = b.data || {};
       if (typeof data !== 'object' || Array.isArray(data)) fail('Enter valid card details.');
+      if (builtInCard(habit)) delete data.extraActions;
+      if (!acceptsAttachment(habit)) delete data.attachmentId;
+      if (habit === 'iNote') {
+        data.noteMode ??= data.digitalNotes === true ? 'digital' : 'written';
+        if (!['written', 'digital'].includes(data.noteMode)) fail('Choose a note format.');
+        if (data.noteMode === 'digital' && !(await run(
+          'SELECT digital_inote FROM members WHERE id=$1', [subject.id],
+        ))[0]?.digital_inote) fail('Digital iNote requires an administrator exemption.', 403);
+        for (const [index, field] of BSM_FIELDS.entries()) {
+          const key = 'bsm' + (index + 1);
+          const value = data[key] ?? data[field.legacy];
+          if (value !== undefined && (typeof value !== 'string' || value.length > 2000))
+            fail('Keep each BSM field under 2,000 characters.');
+          if (data.noteMode === 'digital' && value !== undefined) data[key] = value;
+          else delete data[key];
+        }
+        for (const key of Object.keys(data)) {
+          if (/^bsf\d+$/.test(key) || (/^bsm\d+$/.test(key) && !/^bsm[1-7]$/.test(key)))
+            delete data[key];
+        }
+        delete data.bup;
+        delete data.notes;
+        data.digitalNotes = data.noteMode === 'digital';
+        if (data.digitalNotes) delete data.attachmentId;
+      }
       if (!validDay(day) || day > localToday) fail('Choose today or an earlier date.');
       let frequency = DAILY.includes(habit)
         ? 'daily'
@@ -373,6 +447,7 @@ export async function POST(req: Request) {
           ? 'monthly'
           : 'weekly';
       let commitment: any;
+      let physicalCard = '';
       if (!builtInCard(habit)) {
         const c = await run(
           'SELECT c.*,c.start_date::text AS start_date FROM commitments c WHERE c.id=$1 AND c.member_id=$2 AND c.archived=false',
@@ -380,6 +455,7 @@ export async function POST(req: Request) {
         );
         if (!c.length) fail('Habit is unavailable.');
         commitment = c[0];
+        if (FLEXIBLE_PHYSICAL_CARDS.includes(commitment.habit)) physicalCard = commitment.habit;
         frequency = commitment.frequency;
         if (!scheduled(day, frequency, c[0].schedule))
           fail('This habit is not scheduled for this day or period.');
@@ -422,8 +498,14 @@ export async function POST(req: Request) {
           fail('Choose a reading type and duration from 1 to 1440 minutes.');
         if (habit === 'iPray' && ![data.morning, data.adhoc, data.evening].some((v) => v === true))
           fail('Log at least one prayer activity before submitting.');
-        if (habit === 'iPraise' && !['Online', 'Onsite', 'Absent'].includes(data.attendance))
-          fail('Select your attendance.');
+        if (habit === 'iPraise') {
+          if (!PRAISE_ATTENDANCE.includes(data.attendance)) fail('Select your attendance.');
+          if (data.attendance === 'Absent' && !PRAISE_ABSENCE_REASONS.includes(data.reason))
+            fail('Select a reason for missing worship.');
+          if (data.attendance !== 'Absent' && data.completedOnTime === false &&
+            !String(data.lateReason || '').trim()) fail('Explain why you joined late.');
+          if (String(data.lateReason || '').length > 4000) fail('Keep the late reason under 4,000 characters.');
+        }
         if (
           habit === 'iCare' &&
           (!['Yes', 'No'].includes(data.attendance) || (data.attendance === 'No' && !data.reason))
@@ -435,11 +517,7 @@ export async function POST(req: Request) {
         if (
           habit === 'iNote' &&
           data.noteMode !== 'written' &&
-          !String(data.notes || '').trim() &&
-          !(data.noteMode === undefined && data.attachmentId) &&
-          !Object.entries(data).some(
-            ([key, value]) => /^bsf\d+$/.test(key) && String(value || '').trim(),
-          )
+          !BSM_FIELDS.some((_, index) => String(data['bsm' + (index + 1)] || '').trim())
         )
           fail('Add your digital notes before submitting.');
         if (
@@ -461,7 +539,24 @@ export async function POST(req: Request) {
             Number(data.rating) > 5)
         )
           fail('Choose a rating from 1 to 5.');
-        if (habit === 'iShare' && !data.strategy) fail('Add your sharing strategy.');
+        if (habit === 'iShare') {
+          if (!Array.isArray(data.sharingAttempts) || data.sharingAttempts.length > 50)
+            fail('Record up to 50 sharing attempts.');
+          for (const attempt of data.sharingAttempts) {
+            if (!attempt || !String(attempt.sharee || '').trim() ||
+              !Number.isInteger(Number(attempt.age)) || !String(attempt.age ?? '').trim() ||
+              Number(attempt.age) < 0 || Number(attempt.age) > 130 ||
+              !String(attempt.gender || '').trim() || !['Online', 'In-Person'].includes(attempt.type) ||
+              !String(attempt.strategy || '').trim() || !['Seeded', 'Bear'].includes(attempt.outcome))
+              fail('Record the sharee details, strategy, and outcome for each attempt.');
+          }
+          data.attempts = data.sharingAttempts.length;
+          if (!['Yes', 'No'].includes(data.attendance)) fail('Record monthly huddle attendance.');
+          if (String(data.reflection || '').length > 12000) fail('Keep the reflection under 12,000 characters.');
+          const huddle = (await run('SELECT value FROM settings WHERE key=$1', ['huddle:' + period]))[0]?.value;
+          if (huddle && !String(data.reflection || '').trim()) fail('Answer the published Huddle question.');
+          if (huddle) data.huddleQuestion = huddle;
+        }
         if (habit === 'iTithes') {
           try {
             data.amounts = tithe(data);
@@ -471,12 +566,20 @@ export async function POST(req: Request) {
         }
         if (
           !DAILY.concat(WEEKLY, MONTHLY).includes(habit) &&
-          (!data.done ||
+          !physicalCard && (!data.done ||
             !Number.isInteger(Number(data.duration)) ||
             Number(data.duration) < 1 ||
             Number(data.duration) > 1440)
         )
           fail('Confirm completion and enter actual minutes.');
+        if (physicalCard === 'iEat' && !['Healthy', 'Somewhat healthy', 'Unhealthy'].includes(data.foodQuality))
+          fail('Choose how healthy your food was today.');
+        if (physicalCard === 'iDrink' && (!Number.isInteger(data.intakeMl) ||
+          data.intakeMl < 0 || data.intakeMl > 20000)) fail('Log water intake in mL.');
+        if (physicalCard) {
+          data.done = physicalCard === 'iEat' || data.intakeMl >= commitment.water_target_ml;
+          if (physicalCard === 'iDrink') data.targetMl = commitment.water_target_ml;
+        }
       }
       if (typeof data.extraActions === 'string' && data.extraActions.length > 1000)
         fail('Keep additional actions under 1,000 characters.');
@@ -490,7 +593,7 @@ export async function POST(req: Request) {
             ? s.kind === 'finance'
             : s.kind === 'care',
       );
-      await transaction(async (db: any) => {
+      const savedStatus = await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
         if (!grace && !submissionOpen(habit, period, new Date(), zone, frequency))
           fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
@@ -510,10 +613,37 @@ export async function POST(req: Request) {
         const log = prior.rows[0];
         if (log && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
-        const fixed = fixedIBlock(habit);
+        const groupIds: string[] = log?.group_ids ?? groupsForHabit.map((group) => group.group_id);
+        const reviewCard = SERVANT_VERIFIED_CARDS.includes(habit);
+        const assignedFcg = reviewCard && log
+          ? (await db.query(
+              `SELECT EXISTS(SELECT 1 FROM groups g WHERE g.id=ANY($1::text[]) AND ${fcgCareGroup}) AS assigned`,
+              [groupIds],
+            )).rows[0].assigned
+          : groupsForHabit.some(isFcgCareGroup);
+        const requiredServantReviews = reviewCard && assignedFcg
+          ? groupsForHabit.some((group) =>
+              groupIds.includes(group.group_id) && isFcgCareGroup(group) && group.roles.includes('servant'))
+            ? REQUIRED_PEER_SERVANT_REVIEWS
+            : REQUIRED_SERVANT_REVIEWS
+          : null;
+        const fixed = fixedIBlock(habit, data.attendance);
         const absent = cardWasAbsent(habit, data);
-        const hasTiming = b.cardVersion === 2 || data.completedOnTime !== undefined;
-        if (fixed) {
+        const hasTiming = b.cardVersion === 2 || data.completedOnTime !== undefined ||
+          ['iNote', 'iSpeak', 'iRate', 'iPraise'].includes(habit);
+        const draft = b.draft || (physicalCard === 'iDrink' && !data.done);
+        const status = draft
+          ? 'draft'
+          : (reviewCard && requiredServantReviews === null) ||
+              DAILY.includes(habit) || !builtInCard(habit)
+            ? 'confirmed'
+            : 'pending';
+        if (physicalCard) {
+          delete data.duration;
+          delete data.plannedDuration;
+          delete data.plannedTime;
+          delete data.completedOnTime;
+        } else if (fixed) {
           if (!b.draft && !absent && hasTiming && typeof data.completedOnTime !== 'boolean')
             fail('Answer Yes or No for ' + habit + ' timing.');
           if (fixed.plannedTime) data.plannedTime = fixed.plannedTime;
@@ -543,6 +673,7 @@ export async function POST(req: Request) {
           if (block) {
             data.plannedTime = block.plannedTime;
             data.plannedDuration = block.duration;
+            if (habit === 'iTithes') data.plannedDay = block.plannedDay || 'Sunday';
           } else if (b.cardVersion === 2) {
             delete data.plannedTime;
             delete data.plannedDuration;
@@ -576,12 +707,9 @@ export async function POST(req: Request) {
           )
             fail('Upload the required file from this card.');
           if (
-            !b.draft &&
-            habit === 'iTithes' &&
-            attachmentRequirement(habit, data) &&
-            !attachment.mime.startsWith('image/')
+            imageEvidence(habit) && !attachment.mime.startsWith('image/') && attachment.log_id !== id
           )
-            fail('Upload an image of the digital transaction.');
+            fail('Upload an image for this card.');
         }
         if (log) {
           await db.query(
@@ -589,21 +717,18 @@ export async function POST(req: Request) {
             [token(), id, log.version, JSON.stringify(log.data), log.status, u.id],
           );
           await db.query(
-            'UPDATE logs SET data=$1,status=$4,version=version+1,updated_at=now(),entered_by=$2 WHERE id=$3',
+            'UPDATE logs SET data=$1,status=$4,required_servant_reviews=$5,version=version+1,updated_at=now(),entered_by=$2 WHERE id=$3',
             [
               JSON.stringify(data),
               u.id,
               id,
-              b.draft
-                ? 'draft'
-                : DAILY.includes(habit) || !DAILY.concat(WEEKLY, MONTHLY).includes(habit)
-                  ? 'confirmed'
-                  : 'pending',
+              status,
+              requiredServantReviews,
             ],
           );
         } else
           await db.query(
-            'INSERT INTO logs(id,member_id,entered_by,habit,period,data,group_ids,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+            'INSERT INTO logs(id,member_id,entered_by,habit,period,data,group_ids,status,required_servant_reviews) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
             [
               id,
               subject.id,
@@ -611,15 +736,19 @@ export async function POST(req: Request) {
               habit,
               period,
               JSON.stringify(data),
-              groupsForHabit.map((s) => s.group_id),
-              b.draft
-                ? 'draft'
-                : DAILY.includes(habit) || !DAILY.concat(WEEKLY, MONTHLY).includes(habit)
-                  ? 'confirmed'
-                  : 'pending',
+              groupIds,
+              status,
+              requiredServantReviews,
             ],
           );
-        if (!b.draft) {
+        if (draft && log && log.status !== 'draft') {
+          await db.query('DELETE FROM fragment_credits WHERE log_id=$1', [id]);
+          await db.query(
+            'UPDATE members SET stellar_fragments=(SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=$1) WHERE id=$1',
+            [subject.id],
+          );
+        }
+        if (!draft) {
           const points = submissionStars(habit, data);
           await db.query(
             'INSERT INTO fragment_credits(log_id,member_id,points) VALUES($1,$2,$3) ON CONFLICT(log_id) DO UPDATE SET points=excluded.points',
@@ -646,12 +775,13 @@ export async function POST(req: Request) {
           { habit, period, version: log ? log.version + 1 : 1 },
           db,
         );
+        return status;
       });
       return Response.json({
         ok: true,
-        message: b.draft
-          ? 'Draft saved. Return when you’re ready to complete it.'
-          : 'Saved. Daily logs are auto-verified; weekly/monthly cards enter the review queue.',
+        message: savedStatus === 'draft'
+          ? 'Progress saved. Return when you’re ready to complete it.'
+          : savedStatus === 'confirmed' ? 'Activity saved.' : 'Activity saved for review.',
       });
     }
     if (b.action === 'review') {
@@ -659,7 +789,10 @@ export async function POST(req: Request) {
       if (b.decision === 'flagged' && !String(b.reason || '').trim())
         fail('A flag needs a reason.');
       await transaction(async (db: any) => {
-        const r = await db.query('SELECT * FROM logs WHERE id=$1 FOR UPDATE', [b.id]);
+        const r = await db.query(
+          `SELECT l.*, ${servantReviewTarget} AS servant_review_target FROM logs l WHERE l.id=$1 FOR UPDATE OF l`,
+          [b.id],
+        );
         const log = r.rows[0];
         const stages = log ? reviewStages(u, scope, log) : [];
         if (!stages.length || (b.stage && !stages.includes(b.stage)))
@@ -676,7 +809,11 @@ export async function POST(req: Request) {
           )
         ).rows[0]?.expires_at;
         const reviewed = await db.query(
-          'SELECT DISTINCT stage FROM reviews WHERE log_id=$1 AND version=$2 AND stage IS NOT NULL',
+          `SELECT * FROM (
+            SELECT DISTINCT ON (stage,reviewer_id) stage,reviewer_id,decision,created_at,id
+            FROM reviews WHERE log_id=$1 AND version=$2 AND stage IS NOT NULL
+            ORDER BY stage,reviewer_id,created_at DESC,id DESC
+          ) latest ORDER BY created_at,id`,
           [log.id, log.version],
         );
         const entry = {
@@ -684,6 +821,8 @@ export async function POST(req: Request) {
           timezone: memberZone,
           grace_expires_at: graceReview,
           reviewed_stages: reviewed.rows.map((r: any) => r.stage),
+          own_review_stages: reviewed.rows.filter((r: any) => r.reviewer_id === u.id).map((r: any) => r.stage),
+          review_decisions: Object.fromEntries(reviewed.rows.map((r: any) => [r.stage, r.decision])),
         };
         const now = new Date();
         const stage = stages.find(
@@ -710,13 +849,37 @@ export async function POST(req: Request) {
             stage,
           ],
         );
-        await db.query('UPDATE logs SET status=$1,updated_at=now() WHERE id=$2', [
-          b.decision,
-          log.id,
-        ]);
+        const status = stage === 'leader' && SERVANT_VERIFIED_CARDS.includes(log.habit)
+          ? servantReviewStatus((await db.query(
+              `SELECT DISTINCT ON (r.reviewer_id) r.decision FROM reviews r
+               WHERE r.log_id=$1 AND r.version=$2 AND r.stage='leader'
+                 AND EXISTS (
+                   SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
+                   WHERE a.member_id=r.reviewer_id AND a.group_id=ANY($3::text[])
+                     AND ${fcgCareGroup} AND 'servant'=ANY(a.roles)
+                 )
+               ORDER BY r.reviewer_id,r.created_at DESC,r.id DESC`,
+              [log.id, log.version, log.group_ids],
+            )).rows.map((vote: { decision: string }) => vote.decision), log.servant_review_target)
+          : stage === 'groupAuditor' && b.decision === 'confirmed'
+            ? 'pending'
+            : b.decision;
+        await db.query('UPDATE logs SET status=$1,updated_at=now() WHERE id=$2', [status, log.id]);
         await audit(u.id, 'review.' + b.decision, log.id, { version: log.version, stage }, db);
       });
       return Response.json({ ok: true, message: 'Review saved.' });
+    }
+    if (b.action === 'saveWaterGoal') {
+      const target = Number(b.target);
+      if (!Number.isInteger(target) || target < 250 || target > 20000)
+        fail('Enter a daily goal from 250 to 20,000 mL.');
+      const saved = await query(
+        "UPDATE commitments SET water_target_ml=$1 WHERE id=$2 AND member_id=$3 AND habit='iDrink' AND archived=false RETURNING id",
+        [target, b.habit, subject.id],
+      );
+      if (!saved.rows.length) fail('Hydration commitment is unavailable.', 404);
+      await audit(u.id, 'hydration.goal', b.habit);
+      return Response.json({ ok: true, message: 'Daily water goal saved.' });
     }
     if (b.action === 'commitment') {
       const name = String(b.name || '').trim();
@@ -825,21 +988,24 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
     if (b.action === 'question') {
-      if (!u.roles.includes('pastor') && !isAdmin(u))
-        fail('Pastor or administrator permission required.', 403);
-      if (!String(b.question || '').trim()) fail('Enter a question.');
+      if (!isAdmin(u)) fail('Administrator permission required.', 403);
+      const day = String(b.date || today);
+      const card = b.card === 'iShare' ? 'iShare' : 'iSpeak';
+      const question = String(b.question || '').trim();
+      if (!validDay(day) || !question || question.length > 4000) fail('Enter a date and a question up to 4,000 characters.');
+      const period = cardPeriod(card, day);
       await query(
         'INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
         [
-          'question:' + weekStart(today),
+          (card === 'iShare' ? 'huddle:' : 'question:') + period,
           JSON.stringify({
-            text: String(b.question).slice(0, 4000),
+            text: question,
             publishedAt: new Date().toISOString(),
           }),
         ],
       );
-      await audit(u.id, 'question.publish', weekStart(today));
-      return Response.json({ ok: true, message: 'Weekly question published.' });
+      await audit(u.id, 'question.publish', period, { card });
+      return Response.json({ ok: true, message: 'Question published.' });
     }
     if (!isAdmin(u)) fail('Administrator permission required.', 403);
     if (b.action === 'unlockPeriod') {
@@ -990,7 +1156,7 @@ export async function POST(req: Request) {
       if (b.id === u.id) fail('Use a second administrator to change your own access.');
       const target = (await run('SELECT * FROM members WHERE id=$1', [b.id]))[0];
       if (!target) fail('Member not found.');
-      if (!Array.isArray(b.roles) || b.roles.some((r: string) => !['admin', 'pastor'].includes(r)))
+      if (!Array.isArray(b.roles) || b.roles.some((r: string) => !['admin', 'pastor', 'auditor'].includes(r)))
         fail('Invalid role.');
       if (b.roles.includes('pastor') && target.pcm !== 'PCM0002')
         fail('The pilot reserves the Pastor role for PCM0002.');
@@ -1000,15 +1166,16 @@ export async function POST(req: Request) {
         fail('Choose a valid spiritual state.');
       await transaction(async (db: any) => {
         await db.query(
-          'UPDATE members SET active=$1,roles=$2,tag=COALESCE($4,tag),spiritual_state=COALESCE($5,spiritual_state) WHERE id=$3',
-          [Boolean(b.active), b.roles, b.id, b.tag || null, b.spiritualState || null],
+          'UPDATE members SET active=$1,roles=$2,tag=COALESCE($4,tag),spiritual_state=COALESCE($5,spiritual_state),digital_inote=COALESCE($6,digital_inote) WHERE id=$3',
+          [Boolean(b.active), b.roles, b.id, b.tag || null, b.spiritualState || null,
+            typeof b.digitalINote === 'boolean' ? b.digitalINote : null],
         );
         await db.query('DELETE FROM sessions WHERE member_id=$1', [b.id]);
         await audit(
           u.id,
           'member.access',
           b.id,
-          { roles: b.roles, active: b.active, tag: b.tag, spiritualState: b.spiritualState },
+          { roles: b.roles, active: b.active, tag: b.tag, spiritualState: b.spiritualState, digitalINote: b.digitalINote },
           db,
         );
       });

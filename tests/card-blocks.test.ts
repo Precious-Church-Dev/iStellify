@@ -88,12 +88,12 @@ test('upload destinations accept Google Drive folder links only', () => {
   assert.equal(parseDriveFolder('http://drive.google.com/drive/folders/demo_folder'), undefined);
 });
 
-test('evidence is required for written cards and digital giving', () => {
+test('evidence is required for written cards and optional for giving', () => {
   assert.ok(attachmentRequirement('iNote', { noteMode: 'written' }));
   assert.equal(attachmentRequirement('iNote', { noteMode: 'digital' }), undefined);
   assert.ok(attachmentRequirement('iSpeak', { answerMode: 'written' }));
   assert.equal(attachmentRequirement('iSpeak', { answerMode: 'digital' }), undefined);
-  assert.ok(attachmentRequirement('iTithes', { method: 'E-Wallet' }));
-  assert.ok(attachmentRequirement('iTithes', { method: 'Bank Transfer' }));
+  assert.equal(attachmentRequirement('iTithes', { method: 'E-Wallet' }), undefined);
+  assert.equal(attachmentRequirement('iTithes', { method: 'Bank Transfer' }), undefined);
   assert.equal(attachmentRequirement('iTithes', { method: 'Cash' }), undefined);
 });

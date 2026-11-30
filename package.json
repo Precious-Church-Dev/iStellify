@@ -9,7 +9,7 @@
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
-    "db:migrate": "node scripts/migrate.mjs",
+    "db:migrate": "node --experimental-strip-types scripts/migrate.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "seed:demo": "node scripts/seed-demo.mjs",
     "typecheck": "tsc --noEmit"

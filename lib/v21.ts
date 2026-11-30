@@ -81,7 +81,7 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     [u.id, from, until],
   );
   const reviewGroups = await rows(
-    `SELECT id AS group_id,name,kind FROM groups WHERE
+    `SELECT id AS group_id,name,kind,code FROM groups WHERE
       (kind IN ('care','share') AND $1::boolean) OR (kind='finance' AND $2::boolean)
       OR id=ANY($3::text[]) ORDER BY name`,
     [

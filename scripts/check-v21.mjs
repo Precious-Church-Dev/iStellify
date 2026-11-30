@@ -30,6 +30,8 @@ async function login(pcm) {
 const admin = await login('PCM0001'),
   member = await login('PCM0003'),
   servant = await login('PCM0004'),
+  secondServant = await login('PCM0009'),
+  thirdServant = await login('PCM0010'),
   outsider = await login('PCM0008');
 let r = await call(member);
 assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -184,6 +186,10 @@ assert.equal(nudger.followed_through, 1);
 assert.equal(nudger.score, 3);
 assert.equal(s.nudgeReceived.find((n) => n.id === 'demo-PCM0003').received, 1);
 console.log('PASS per-card nudge cooldown and approved impact scoring');
+r = await call(member, {
+  action: 'saveIBlock', habit: 'iRate', duration: 15, plannedTime: '07:00',
+});
+assert.equal(r.status, 200, JSON.stringify(r.body));
 r = await call(admin, {
   action: 'unlockPeriod',
   id: 'demo-PCM0003',
@@ -196,7 +202,7 @@ r = await call(member, {
   action: 'log',
   habit: 'iRate',
   date: today,
-  data: { rating: 2, notes: 'Synthetic weekly reflection' },
+  data: { rating: 2, notes: 'Synthetic weekly reflection', duration: 15, completedOnTime: false },
 });
 assert.equal(r.status, 200, JSON.stringify(r.body));
 r = await call(member, {
@@ -218,6 +224,7 @@ const review = (await call(servant, undefined, reviewDate)).body.review.find(
   (l) => l.habit === 'iRate' && l.member_id === 'demo-PCM0003',
 );
 assert.ok(review);
+assert.equal(review.servant_review_target, 3);
 r = await call(servant, {
   action: 'review',
   id: review.id,
@@ -225,5 +232,106 @@ r = await call(servant, {
   decision: 'confirmed',
 });
 assert.equal(r.status, 200, JSON.stringify(r.body));
-console.log('PASS grace submission follow-up verification');
+assert.equal((await call(member, undefined, reviewDate)).body.logs.find((l) => l.id === review.id).status, 'pending');
+for (const [reviewer, expected] of [[servant, 'pending'], [secondServant, 'pending'], [thirdServant, 'confirmed']]) {
+  const vote = await call(reviewer, {
+    action: 'review', id: review.id, version: review.version, decision: 'confirmed',
+  });
+  assert.equal(vote.status, 200, JSON.stringify(vote.body));
+  assert.equal((await call(member, undefined, reviewDate)).body.logs.find((l) => l.id === review.id).status, expected);
+}
+console.log('PASS grace submission requires three distinct servant confirmations');
+
+assert.equal((await call(servant, {
+  action: 'saveIBlock', habit: 'iRate', duration: 15, plannedTime: '07:00',
+})).status, 200);
+assert.equal((await call(admin, {
+  action: 'unlockPeriod', id: 'demo-PCM0004', habit: 'iRate', date: today,
+  reason: 'Verify a servant submission can be confirmed by the other two group servants.',
+})).status, 200);
+r = await call(servant, {
+  action: 'log', habit: 'iRate', date: today,
+  data: { rating: 3, duration: 15, completedOnTime: false },
+});
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const servantEntry = (await call(secondServant, undefined, reviewDate)).body.review.find(
+  (entry) => entry.habit === 'iRate' && entry.member_id === 'demo-PCM0004',
+);
+assert.ok(servantEntry);
+assert.equal(servantEntry.servant_review_target, 2);
+const servantVote = {
+  action: 'review', id: servantEntry.id, version: servantEntry.version, decision: 'confirmed',
+};
+assert.equal((await call(servant, servantVote)).status, 403);
+assert.equal((await call(member, servantVote)).status, 403);
+for (const [reviewer, expected] of [[secondServant, 'pending'], [thirdServant, 'confirmed']]) {
+  const vote = await call(reviewer, servantVote);
+  assert.equal(vote.status, 200, JSON.stringify(vote.body));
+  const current = (await call(servant, undefined, reviewDate)).body.logs.find(
+    (entry) => entry.id === servantEntry.id,
+  );
+  assert.equal(current.status, expected);
+}
+console.log('PASS servant submissions require two distinct peer confirmations and prohibit self-review');
+
+const child = await login('PCM0007');
+assert.equal((await call(admin, {
+  action: 'unlockPeriod', id: 'demo-PCM0007', habit: 'iPraise', date: today,
+  reason: 'Verify that HISKIDS worship entries complete without FCG servant approvals.',
+})).status, 200);
+r = await call(child, {
+  action: 'log', habit: 'iPraise', date: today,
+  data: { attendance: 'Online', completedOnTime: true },
+});
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const kidsEntry = (await call(child, undefined, reviewDate)).body.logs.find((entry) => entry.habit === 'iPraise');
+assert.ok(kidsEntry);
+assert.equal(kidsEntry.status, 'confirmed');
+assert.equal(kidsEntry.required_servant_reviews, null);
+assert.ok(!(await call(admin, undefined, reviewDate)).body.review.some((entry) => entry.id === kidsEntry.id));
+assert.equal((await call(admin, {
+  action: 'review', id: kidsEntry.id, version: kidsEntry.version, decision: 'confirmed',
+})).status, 403);
+console.log('PASS HISKIDS submissions skip FCG servant verification');
+
+for (const habit of ['iEat', 'iDrink']) {
+  r = await call(member, { action: 'adoptLifeCard', habit });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
+s = (await call(member)).body;
+const eat = s.commitments.find((item) => item.habit === 'iEat').id;
+const drink = s.commitments.find((item) => item.habit === 'iDrink').id;
+const beforePhysical = s.profile.stellar_fragments;
+for (const [habit, data] of [[eat, { foodQuality: 'Healthy' }], [drink, { intakeMl: 250 }]]) {
+  r = await call(member, { action: 'log', habit, date: today, data });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
+s = (await call(member)).body;
+const partialIntake = s.logs.find((item) => item.habit === drink);
+assert.equal(partialIntake.status, 'draft');
+assert.equal(s.profile.stellar_fragments, beforePhysical + 1);
+assert.equal((await call(member, { action: 'saveWaterGoal', habit: drink, target: 500 })).status, 200);
+r = await call(member, {
+  action: 'log', habit: drink, date: today, version: partialIntake.version, data: { intakeMl: 500 },
+});
+assert.equal(r.status, 200, JSON.stringify(r.body));
+s = (await call(member)).body;
+assert.equal(s.logs.find((item) => item.habit === drink).status, 'confirmed');
+assert.equal(s.profile.stellar_fragments, beforePhysical + 2);
+console.log('PASS flexible physical cards and immediate goal completion credit');
+
+assert.equal((await call(member, { action: 'question', date: today, question: 'Forbidden' })).status, 403);
+for (const [card, key] of [['iSpeak', 'question'], ['iShare', 'huddleQuestion']]) {
+  const question = 'Synthetic ' + card + ' question';
+  assert.equal((await call(admin, { action: 'question', card, date: today, question })).status, 200);
+  assert.equal((await call(member)).body[key].text, question);
+}
+assert.equal((await call(member, {
+  action: 'log', habit: 'iNote', date: today, data: { noteMode: 'digital', bsm1: 'Test' },
+})).status, 403);
+assert.equal((await call(admin, {
+  action: 'memberAccess', id: 'demo-PCM0003', roles: [], active: true, digitalINote: true,
+})).status, 200);
+assert.equal((await call(await login('PCM0003'))).body.digitalINote, true);
+console.log('PASS admin question publishing and member-specific digital iNote access');
 console.log('All PRD 2.1 synthetic integration checks passed.');
