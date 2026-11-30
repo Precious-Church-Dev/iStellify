@@ -1,4 +1,4 @@
-import { SERVANT_VERIFIED_CARDS } from './prd223.ts';
+import { SERVANT_VERIFIED_CARDS, isFcgCareGroup } from './prd223.ts';
 
 export type Person = {
   id: string;
@@ -85,7 +85,7 @@ export function reviewStages(
     return stages;
   }
   if (SERVANT_VERIFIED_CARDS.includes(log.habit))
-    return assigned.some((s) => s.kind === 'care' && s.roles.includes('servant')) ? ['leader'] : [];
+    return assigned.some((s) => isFcgCareGroup(s) && s.roles.includes('servant')) ? ['leader'] : [];
   return admin ||
     user.roles.includes('pastor') ||
     assigned.some((s) => s.roles.some((r) => ['servant', 'captain'].includes(r)))

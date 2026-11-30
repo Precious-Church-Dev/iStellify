@@ -4,12 +4,14 @@ import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
 import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 import {
   BSM_FIELDS,
+  FCG_CARE_CODE_PATTERN,
   FLEXIBLE_PHYSICAL_CARDS,
   PRAISE_ABSENCE_REASONS,
   PRAISE_ATTENDANCE,
   REQUIRED_PEER_SERVANT_REVIEWS,
   REQUIRED_SERVANT_REVIEWS,
   SERVANT_VERIFIED_CARDS,
+  isFcgCareGroup,
   servantReviewStatus,
 } from '@/lib/prd223';
 import {
@@ -96,11 +98,14 @@ async function subjectFor(u: any, id: string) {
   return child[0];
 }
 // Entries submitted before this release have no stored target.
-const servantReviewTarget = `COALESCE(l.required_servant_reviews, CASE WHEN EXISTS (
+const fcgCareGroup = `g.kind='care' AND g.code ~* '${FCG_CARE_CODE_PATTERN}'`;
+const servantReviewTarget = `CASE WHEN EXISTS (
+  SELECT 1 FROM groups g WHERE g.id=ANY(l.group_ids) AND ${fcgCareGroup}
+) THEN COALESCE(l.required_servant_reviews, CASE WHEN EXISTS (
   SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
   WHERE a.member_id=l.member_id AND a.group_id=ANY(l.group_ids)
-    AND g.kind='care' AND 'servant'=ANY(a.roles)
-) THEN ${REQUIRED_PEER_SERVANT_REVIEWS} ELSE ${REQUIRED_SERVANT_REVIEWS} END)`;
+    AND ${fcgCareGroup} AND 'servant'=ANY(a.roles)
+) THEN ${REQUIRED_PEER_SERVANT_REVIEWS} ELSE ${REQUIRED_SERVANT_REVIEWS} END) END`;
 
 export async function GET(req: Request) {
   try {
@@ -137,7 +142,7 @@ export async function GET(req: Request) {
             AND EXISTS (
               SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
               WHERE a.member_id=reviewer_id AND a.group_id=ANY(l.group_ids)
-                AND g.kind='care' AND 'servant'=ANY(a.roles)
+                AND ${fcgCareGroup} AND 'servant'=ANY(a.roles)
             )
           ORDER BY reviewer_id,created_at DESC,id DESC
         ) votes WHERE decision='confirmed') AS servant_confirmations
@@ -588,7 +593,7 @@ export async function POST(req: Request) {
             ? s.kind === 'finance'
             : s.kind === 'care',
       );
-      await transaction(async (db: any) => {
+      const savedStatus = await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
         if (!grace && !submissionOpen(habit, period, new Date(), zone, frequency))
           fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
@@ -608,10 +613,17 @@ export async function POST(req: Request) {
         const log = prior.rows[0];
         if (log && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
-        const requiredServantReviews = SERVANT_VERIFIED_CARDS.includes(habit)
-          ? groupsForHabit.some(
-              (group) => group.roles.includes('servant') && (!log || log.group_ids.includes(group.group_id)),
-            )
+        const groupIds: string[] = log?.group_ids ?? groupsForHabit.map((group) => group.group_id);
+        const reviewCard = SERVANT_VERIFIED_CARDS.includes(habit);
+        const assignedFcg = reviewCard && log
+          ? (await db.query(
+              `SELECT EXISTS(SELECT 1 FROM groups g WHERE g.id=ANY($1::text[]) AND ${fcgCareGroup}) AS assigned`,
+              [groupIds],
+            )).rows[0].assigned
+          : groupsForHabit.some(isFcgCareGroup);
+        const requiredServantReviews = reviewCard && assignedFcg
+          ? groupsForHabit.some((group) =>
+              groupIds.includes(group.group_id) && isFcgCareGroup(group) && group.roles.includes('servant'))
             ? REQUIRED_PEER_SERVANT_REVIEWS
             : REQUIRED_SERVANT_REVIEWS
           : null;
@@ -620,6 +632,12 @@ export async function POST(req: Request) {
         const hasTiming = b.cardVersion === 2 || data.completedOnTime !== undefined ||
           ['iNote', 'iSpeak', 'iRate', 'iPraise'].includes(habit);
         const draft = b.draft || (physicalCard === 'iDrink' && !data.done);
+        const status = draft
+          ? 'draft'
+          : (reviewCard && requiredServantReviews === null) ||
+              DAILY.includes(habit) || !builtInCard(habit)
+            ? 'confirmed'
+            : 'pending';
         if (physicalCard) {
           delete data.duration;
           delete data.plannedDuration;
@@ -704,11 +722,7 @@ export async function POST(req: Request) {
               JSON.stringify(data),
               u.id,
               id,
-              draft
-                ? 'draft'
-                : DAILY.includes(habit) || !DAILY.concat(WEEKLY, MONTHLY).includes(habit)
-                  ? 'confirmed'
-                  : 'pending',
+              status,
               requiredServantReviews,
             ],
           );
@@ -722,12 +736,8 @@ export async function POST(req: Request) {
               habit,
               period,
               JSON.stringify(data),
-              groupsForHabit.map((s) => s.group_id),
-              draft
-                ? 'draft'
-                : DAILY.includes(habit) || !DAILY.concat(WEEKLY, MONTHLY).includes(habit)
-                  ? 'confirmed'
-                  : 'pending',
+              groupIds,
+              status,
               requiredServantReviews,
             ],
           );
@@ -765,12 +775,13 @@ export async function POST(req: Request) {
           { habit, period, version: log ? log.version + 1 : 1 },
           db,
         );
+        return status;
       });
       return Response.json({
         ok: true,
-        message: b.draft
-          ? 'Draft saved. Return when you’re ready to complete it.'
-          : 'Saved. Daily logs are auto-verified; weekly/monthly cards enter the review queue.',
+        message: savedStatus === 'draft'
+          ? 'Progress saved. Return when you’re ready to complete it.'
+          : savedStatus === 'confirmed' ? 'Activity saved.' : 'Activity saved for review.',
       });
     }
     if (b.action === 'review') {
@@ -845,7 +856,7 @@ export async function POST(req: Request) {
                  AND EXISTS (
                    SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
                    WHERE a.member_id=r.reviewer_id AND a.group_id=ANY($3::text[])
-                     AND g.kind='care' AND 'servant'=ANY(a.roles)
+                     AND ${fcgCareGroup} AND 'servant'=ANY(a.roles)
                  )
                ORDER BY r.reviewer_id,r.created_at DESC,r.id DESC`,
               [log.id, log.version, log.group_ids],

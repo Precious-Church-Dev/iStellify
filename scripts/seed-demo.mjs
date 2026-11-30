@@ -27,17 +27,17 @@ await transaction(async (db) => {
       ['demo-' + pcm, pcm, name, roles, tag, hash],
     );
   }
-  for (const [id, name, kind] of [
-    ['demo-care', 'Sample Care Group', 'care'],
-    ['demo-care2', 'Other Care Group', 'care'],
+  for (const [id, name, kind, code = id] of [
+    ['demo-care', 'Sample Care Group', 'care', 'care:FCG002'],
+    ['demo-care2', 'Other Care Group', 'care', 'care:FCG003'],
     ['demo-finance', 'Sample Financial Group', 'finance'],
     ['demo-family', 'Sample Family', 'family'],
-    ['demo-kids', 'Sample Kids Group', 'care'],
+    ['demo-kids', 'Sample Kids Group', 'care', 'care:HISKIDS'],
     ['demo-share', 'Sample Sharing Group', 'share'],
   ])
     await db.query(
-      'INSERT INTO groups(id,code,name,kind) VALUES($1,$1,$2,$3) ON CONFLICT DO NOTHING',
-      [id, name, kind],
+      'INSERT INTO groups(id,code,name,kind) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET code=excluded.code',
+      [id, code, name, kind],
     );
   for (const [pcm, group, role] of [
     ['PCM0003', 'demo-care', 'member'],

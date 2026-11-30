@@ -6,10 +6,18 @@ import {
 } from '@/lib/cards';
 import type { ReviewStage } from '@/lib/domain';
 
-export default function StelliLightSchedule({ habit, zone }: { habit: string; zone: string }) {
+export default function StelliLightSchedule({
+  habit,
+  zone,
+  automaticReview = false,
+}: {
+  habit: string;
+  zone: string;
+  automaticReview?: boolean;
+}) {
   const member = lightScheduleDescription(habit);
   if (!member) return null;
-  const stages = Object.keys(LIGHT_SCHEDULE[habit]?.review ?? {}) as ReviewStage[];
+  const stages = Object.keys(automaticReview ? {} : LIGHT_SCHEDULE[habit]?.review ?? {}) as ReviewStage[];
   return (
     <div className="fine-print">
       <p>

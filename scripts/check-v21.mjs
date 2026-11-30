@@ -274,6 +274,26 @@ for (const [reviewer, expected] of [[secondServant, 'pending'], [thirdServant, '
 }
 console.log('PASS servant submissions require two distinct peer confirmations and prohibit self-review');
 
+const child = await login('PCM0007');
+assert.equal((await call(admin, {
+  action: 'unlockPeriod', id: 'demo-PCM0007', habit: 'iPraise', date: today,
+  reason: 'Verify that HISKIDS worship entries complete without FCG servant approvals.',
+})).status, 200);
+r = await call(child, {
+  action: 'log', habit: 'iPraise', date: today,
+  data: { attendance: 'Online', completedOnTime: true },
+});
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const kidsEntry = (await call(child, undefined, reviewDate)).body.logs.find((entry) => entry.habit === 'iPraise');
+assert.ok(kidsEntry);
+assert.equal(kidsEntry.status, 'confirmed');
+assert.equal(kidsEntry.required_servant_reviews, null);
+assert.ok(!(await call(admin, undefined, reviewDate)).body.review.some((entry) => entry.id === kidsEntry.id));
+assert.equal((await call(admin, {
+  action: 'review', id: kidsEntry.id, version: kidsEntry.version, decision: 'confirmed',
+})).status, 403);
+console.log('PASS HISKIDS submissions skip FCG servant verification');
+
 for (const habit of ['iEat', 'iDrink']) {
   r = await call(member, { action: 'adoptLifeCard', habit });
   assert.equal(r.status, 200, JSON.stringify(r.body));

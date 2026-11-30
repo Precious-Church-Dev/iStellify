@@ -18,7 +18,9 @@ import SharingAttempts from './SharingAttempts';
 import StelliLightSchedule from './StelliLightSchedule';
 import { acceptsAttachment, attachmentRequirement, imageEvidence } from '@/lib/upload-destinations';
 import { cents } from '@/lib/domain';
-import { BSM_FIELDS, PRAISE_ABSENCE_REASONS, PRAISE_ATTENDANCE } from '@/lib/prd223';
+import {
+  BSM_FIELDS, PRAISE_ABSENCE_REASONS, PRAISE_ATTENDANCE, SERVANT_VERIFIED_CARDS, isFcgCareGroup,
+} from '@/lib/prd223';
 type Props = {
   state: any;
   habit: string;
@@ -199,7 +201,8 @@ export default function HabitForm({
             <X />
           </button>
         </header>
-        <StelliLightSchedule habit={habit} zone={state.timezone} />
+        <StelliLightSchedule habit={habit} zone={state.timezone}
+          automaticReview={SERVANT_VERIFIED_CARDS.includes(habit) && !state.scope.some(isFcgCareGroup)} />
         <IBlockPanel habit={habit} state={state} clock={clock} act={act} />
         <form onSubmit={submit}>
           <fieldset className="card-form-fields" disabled={!editable}>

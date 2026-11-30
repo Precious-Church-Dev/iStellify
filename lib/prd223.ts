@@ -1,6 +1,12 @@
 export const SERVANT_VERIFIED_CARDS = ['iRate', 'iSpeak', 'iNote', 'iPraise'];
 export const REQUIRED_SERVANT_REVIEWS = 3;
 export const REQUIRED_PEER_SERVANT_REVIEWS = 2;
+export const FCG_CARE_CODE_PATTERN = '^(care:)?FCG[0-9]+$';
+const fcgCareCode = new RegExp(FCG_CARE_CODE_PATTERN, 'i');
+
+export function isFcgCareGroup(group: { kind: string; code: string }) {
+  return group.kind === 'care' && fcgCareCode.test(group.code);
+}
 export const FLEXIBLE_PHYSICAL_CARDS = ['iEat', 'iDrink'];
 export const RESTRICTED_ATTACHMENT_CARDS = ['iRead', 'iPray', 'iPraise', 'iCare', 'iRate'];
 export const PRAISE_ATTENDANCE = ['Online', 'Onsite', 'ODOW', 'Absent'];

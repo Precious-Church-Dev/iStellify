@@ -69,6 +69,11 @@ test('group scope and self-review are protected', () => {
     canReview(member, scope, { member_id: 'two', habit: 'iPraise', group_ids: ['care2'] }),
     false,
   );
+  const kidsScope = [{ ...scope[0], code: 'care:HISKIDS' }];
+  assert.equal(
+    canReview(member, kidsScope, { member_id: 'two', habit: 'iPraise', group_ids: ['care1'] }),
+    false,
+  );
   assert.equal(
     canReview(member, scope, { member_id: 'two', habit: 'iRead', group_ids: ['care1'] }),
     false,

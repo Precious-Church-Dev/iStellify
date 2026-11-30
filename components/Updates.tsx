@@ -1,6 +1,6 @@
 'use client';
 import { iBlockUnlockLabel } from '@/lib/card-blocks';
-import { REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS } from '@/lib/prd223';
+import { REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS, isFcgCareGroup } from '@/lib/prd223';
 import { useEffect, useState } from 'react';
 import { weekStart } from '@/lib/domain';
 import {
@@ -370,7 +370,8 @@ export function ReviewDashboard({
                 .filter(
                   (p: any) =>
                     (!group || p.group_id === group) &&
-                    groups.some((g: any) => g.group_id === p.group_id),
+                    groups.some((g: any) =>
+                      g.group_id === p.group_id && (!servantReview || isFcgCareGroup(g))),
                 )
                 .map((p: any) => [p.id, p]),
             ).values(),

@@ -1,7 +1,17 @@
 import { migrate, database, query, transaction } from '../lib/db.mjs';
 import { submissionStars } from '../lib/card-blocks.ts';
+import { FCG_CARE_CODE_PATTERN, SERVANT_VERIFIED_CARDS } from '../lib/prd223.ts';
 
 await migrate();
+await query(
+  `UPDATE logs l SET status='confirmed'
+   WHERE l.status='pending' AND l.habit=ANY($1::text[])
+     AND NOT EXISTS (
+       SELECT 1 FROM groups g
+       WHERE g.id=ANY(l.group_ids) AND g.kind='care' AND g.code ~* $2
+     )`,
+  [SERVANT_VERIFIED_CARDS, FCG_CARE_CODE_PATTERN],
+);
 const { rows: affected } = await query(`
   SELECT m.id FROM members m
   WHERE m.stellar_fragments <> (SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=m.id)
