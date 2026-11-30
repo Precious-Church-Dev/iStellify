@@ -1,6 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { BookOpen, Check, Download, Heart, Plus, Star, Target } from 'lucide-react';
+import { legacyLifeLabel } from '@/lib/stelli-life';
+import { lifeSummaryLabel } from '@/lib/stelli-life-summary';
+import { configFor } from '@/lib/stelli-streaks';
+import type { ManagedCard } from '@/lib/stelli-life-service';
 const checkpoints = [
   'Baseline · November 27 2026',
   'iRate 1 · January 17 2027',
@@ -228,13 +232,29 @@ export default function PersonalSections({
       </section>
     );
   if (view === 'stat') {
-    const logs = payload.logs.filter((l: any) => l.status !== 'draft'),
+    const managed = new Map<string, ManagedCard>(
+      (state.life?.cards ?? []).map((card: ManagedCard) => [card.id, card]),
+    );
+    const label = (habit: string, period: string) => {
+      const card = managed.get(habit);
+      const recorded = card?.logs.find((entry) => entry.period === period);
+      const config = card && (card.versions.find((version) => version.revision === recorded?.data.configRevision)?.config ??
+        configFor(card.versions, recorded?.data.actualOn ?? date));
+      if (config) return lifeSummaryLabel(config);
+      return legacyLifeLabel(state.commitments.find((c: any) => c.id === habit)?.habit || habit);
+    };
+    const logs = payload.logs.filter((l: any) => l.status !== 'draft').map((entry: any) => {
+      const managedEntry = managed.get(entry.habit)?.logs.find((log) => log.period === entry.period);
+      return managedEntry
+        ? { ...entry, status: managedEntry.data.achieved ? 'completed' : 'not achieved' }
+        : entry;
+    }),
       habits = [...new Set<string>(logs.map((l: any) => l.habit))];
     const exported = () => {
       const rows = [
         ['Habit', 'Period', 'Status'],
         ...logs.map((l: any) => [
-          state.commitments.find((c: any) => c.id === l.habit)?.habit || l.habit,
+          label(l.habit, l.period),
           l.period,
           l.status,
         ]),
@@ -302,10 +322,11 @@ export default function PersonalSections({
           {habits.length ? (
             habits.map((h) => {
               const entries = logs.filter((l: any) => l.habit === h),
-                confirmed = entries.filter((l: any) => l.status === 'confirmed').length;
+                isManaged = managed.has(h),
+                successful = entries.filter((l: any) => l.status === (isManaged ? 'completed' : 'confirmed')).length;
               return (
                 <div className="stat-habit-row" key={h}>
-                  <strong>{state.commitments.find((c: any) => c.id === h)?.habit || h}</strong>
+                  <strong>{label(h, entries[0].period)}</strong>
                   <div>
                     <span
                       style={{
@@ -314,7 +335,7 @@ export default function PersonalSections({
                     />
                   </div>
                   <small>
-                    {entries.length} submitted · {confirmed} verified
+                    {entries.length} submitted · {successful} {isManaged ? 'completed' : 'verified'}
                   </small>
                 </div>
               );

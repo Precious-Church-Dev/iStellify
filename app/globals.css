@@ -4204,6 +4204,11 @@ td .text-button {
   .stelli-companion, .stelli-character { transition: none; }
 }
 .life-commitment { margin-bottom: 1rem; }
+.life-entry-heading { flex-wrap: wrap; }
+.life-entry-actions { margin-left: auto; justify-content: flex-end; }
+.life-summary-row span { overflow-wrap: anywhere; }
+.life-summary-row small { flex-shrink: 0; color: var(--muted); font-size: 9px; }
+.life-summary-row small.complete { font-weight: 800; color: var(--ink); }
 .life-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .45rem; margin: 1rem 0; }
 .life-day { display: grid; gap: .35rem; place-items: center; min-height: 4.25rem; text-align: center; border: 1px solid currentColor; border-radius: .6rem; color: inherit; padding: .45rem .3rem; background: transparent; }
 .life-day:disabled { opacity: .65; }

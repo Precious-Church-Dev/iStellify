@@ -2,6 +2,9 @@
 import { ArrowRight, Leaf, Star, Sun, Users, Target, Activity, ShieldCheck } from 'lucide-react';
 import StelliPath from './StelliPath';
 import { stelliState } from '@/lib/stellipath';
+import { cardPeriod } from '@/lib/cards';
+import { hashableHabits } from '@/lib/domain';
+import { lifeSummary } from '@/lib/stelli-life-summary';
 export default function MemberOverview({
   state,
   onOpen,
@@ -23,11 +26,10 @@ export default function MemberOverview({
     s.logs.some((l: any) => l.habit === h && l.status !== 'draft' && l.period === s.date),
   ).length;
   const light = s.logs.filter(
-      (l: any) => !s.commitments.some((c: any) => c.id === l.habit) && l.status !== 'draft',
-    ),
-    life = s.logs.filter(
-      (l: any) => s.commitments.some((c: any) => c.id === l.habit) && l.status !== 'draft',
-    );
+    (l: any) => hashableHabits.includes(l.habit) && l.status !== 'draft' &&
+      l.period === cardPeriod(l.habit, s.date),
+  );
+  const life = lifeSummary(s.life?.cards ?? [], s.commitments, s.logs, s.date, s.today);
   const stateLabel = person.spiritual_state || 'SBG';
   const ownProfile = person.id === s.user.id;
   const journeyProfile = ownProfile ? s.profile : person;
@@ -60,7 +62,7 @@ export default function MemberOverview({
         <div>
           <Sun size={19} />
           <span>
-            Daily Light<strong>{daily} / 2 submitted today</strong>
+            Daily Light<strong>{daily} / 2 submitted {s.date === s.today ? 'today' : 'on ' + s.date}</strong>
           </span>
         </div>
         <div>
@@ -68,8 +70,7 @@ export default function MemberOverview({
           <span>
             {prefix}Stat
             <strong>
-              {s.logs.filter((l: any) => l.status === 'confirmed').length} verified entries in this
-              view
+              {light.filter((l: any) => l.status === 'confirmed').length} verified Light entries in this view
             </strong>
           </span>
         </div>
@@ -105,7 +106,7 @@ export default function MemberOverview({
               <div key={title}>
                 <h3>{title}</h3>
                 {habits.map((habit: string) => {
-                  const l = s.logs.find((r: any) => r.habit === habit);
+                  const l = light.find((r: any) => r.habit === habit);
                   return (
                     <button key={habit} onClick={() => onHabit(habit)}>
                       <span>{habit}</span>
@@ -135,34 +136,33 @@ export default function MemberOverview({
               <h2>{prefix}Life</h2>
             </div>
             <button className="text-button" onClick={() => onOpen('life')}>
-              Habit selector
+              Open
               <ArrowRight size={14} />
             </button>
           </header>
           <div className="frequency-columns">
-            {['daily', 'weekly', 'monthly'].map((f) => (
-              <div key={f}>
-                <h3>{f[0].toUpperCase() + f.slice(1)} Life</h3>
-                {s.commitments.filter((c: any) => c.frequency === f).length ? (
-                  s.commitments
-                    .filter((c: any) => c.frequency === f)
-                    .slice(0, 4)
-                    .map((c: any) => (
-                      <button key={c.id} onClick={() => onOpen('life')}>
-                        <span>{c.habit}</span>
-                        <i>○</i>
-                      </button>
-                    ))
-                ) : (
-                  <p className="muted">Choose your {f} habits.</p>
-                )}
-              </div>
-            ))}
+            {(['daily', 'weekly', 'monthly'] as const).map((cadence) => {
+              const cards = life.filter((item) => item.cadence === cadence);
+              return (
+                <div key={cadence}>
+                  <h3>{cadence[0].toUpperCase() + cadence.slice(1)} Life</h3>
+                  {cards.length === 0 && <p className="muted">No {cadence} cards yet.</p>}
+                  {cards.slice(0, 4).map((card) => (
+                    <button key={card.id} className="life-summary-row" onClick={() => onOpen('life')}>
+                      <span>{card.label}</span>
+                      <small className={card.completed ? 'complete' : undefined}>{card.status}</small>
+                    </button>
+                  ))}
+                  {cards.length > 4 && <button onClick={() => onOpen('life')}>View {cards.length - 4} more</button>}
+                </div>
+              );
+            })}
           </div>
           <footer>
             {prefix}Life Stat{' '}
             <strong>
-              {s.commitments.length} active habits · {life.length} submitted
+              {life.length} active · {life.filter((card) => card.submitted).length} submitted ·{' '}
+              {life.filter((card) => card.completed).length} completed
             </strong>
           </footer>
         </section>

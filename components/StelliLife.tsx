@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { BookOpen, ChevronDown, Plus } from 'lucide-react';
 import { addDays, localClock } from '@/lib/cards';
 import { iBlockWindowOpen } from '@/lib/card-blocks';
 import { weekStart } from '@/lib/domain';
@@ -59,6 +59,7 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
   const life = state.life;
   const cards = life.cards as ManagedCard[];
   const [configuring, setConfiguring] = useState<Configure | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [logging, setLogging] = useState<{ card: string; day: string; period?: string } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -193,7 +194,7 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
     </section>;
   }
   return <>
-    <div className="section-heading">
+    <div className="section-heading life-entry-heading">
       <div>
         <h2>Your StelliCards</h2>
         <p className="muted">{mode === 'open' ? 'Add, edit, or remove cards today, November 30, through midnight Taipei time.'
@@ -201,9 +202,29 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
             : 'Changes open Sundays from 1:00 to 3:00 PM (' + zone + ').'}</p>
         {!canAdd && <p className="fine-print">Next time to add cards is {nextChange} at 1:00 PM.</p>}
       </div>
-      <button type="button" className="button primary" onClick={() => openConfig('custom')}><Plus size={16} />Create Custom StelliCard</button>
+      <div className="inline-actions life-entry-actions">
+        <button type="button" className="button secondary" aria-expanded={libraryOpen}
+          aria-controls="stellilife-library" onClick={() => setLibraryOpen((open) => !open)}>
+          <BookOpen size={16} />StelliCard Library<ChevronDown size={14} />
+        </button>
+        <button type="button" className="button primary" onClick={() => openConfig('custom')}>
+          <Plus size={16} />Create Custom StelliCard
+        </button>
+      </div>
     </div>
     {error && <p className="error" role="alert">{error}</p>}
+    <section id="stellilife-library" hidden={!libraryOpen} className="panel" aria-label="StelliCard Library">
+      <div className="life-library">
+        {LIFE_CATALOG.filter(([type]) => !life.overrides[type]?.retired).map(([type, category, cadence, , copy]) => (
+          <button key={type} className="life-preset" type="button" onClick={() => openConfig(type)} aria-label={'Configure ' + type}>
+            <strong>{type}</strong>
+            <small>{life.overrides[type]?.category || category} · {cadence}</small>
+            <small>{copy}</small>
+            <Plus size={16} />
+          </button>
+        ))}
+      </div>
+    </section>
     {active.map(showCard)}
     {!active.length && !state.commitments.length && <p className="muted">Choose a library card or create your own commitment.</p>}
     {life.drafts.length > 0 && <section className="panel">
@@ -214,19 +235,6 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
           .catch((e) => setError(e.message))}>Discard</button>
       </div>)}
     </section>}
-    <details className="panel">
-      <summary><strong>StelliCard Library</strong></summary>
-      <div className="life-library spaced">
-        {LIFE_CATALOG.filter(([type]) => !life.overrides[type]?.retired).map(([type, category, cadence, , copy]) => (
-          <button key={type} className="life-preset" type="button" onClick={() => openConfig(type)} aria-label={'Configure ' + type}>
-            <strong>{type}</strong>
-            <small>{life.overrides[type]?.category || category} · {cadence}</small>
-            <small>{copy}</small>
-            <Plus size={16} />
-          </button>
-        ))}
-      </div>
-    </details>
     {(archived.length > 0 || life.legacyArchive.length > 0) && <details className="panel">
       <summary>Archived commitments</summary>
       {archived.map(showCard)}

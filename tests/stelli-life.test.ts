@@ -6,6 +6,7 @@ import {
 } from '../lib/stelli-life.ts';
 import { dailyStreak, lifeStreak } from '../lib/stelli-streaks.ts';
 import { lifeAdditionOpen, lifeChangeMode } from '../lib/stelli-life-rollout.ts';
+import { lifeSummary } from '../lib/stelli-life-summary.ts';
 
 const zone = 'Asia/Taipei';
 const newConfig = (type: string, data: LifeData = {}) => lifeConfig(type, {
@@ -13,6 +14,33 @@ const newConfig = (type: string, data: LifeData = {}) => lifeConfig(type, {
   dueDay: 1, success: 'Track the configured activity', ...data,
 }, zone, null);
 const now = new Date('2026-12-06T20:00:00+08:00');
+
+test('the StelliStat summary matches the selected period, counts achieved cards, and hides private labels', () => {
+  const day = '2026-12-08';
+  const record = (period: string, achieved: boolean) => ({
+    id: period, habit: 'test', period, status: 'confirmed', version: 1,
+    data: { achieved, actualOn: day, configDay: '2026-12-01', values: {}, summary: '' },
+  });
+  const base = {
+    id: 'private', life_type: 'custom', start: '2026-12-01', ends: null, archived: false,
+    paused: false, pausedFrom: null, pauses: [],
+  };
+  const summary = lifeSummary([
+    { ...base, versions: [{ day: base.start, revision: 1, config: newConfig('iStop', { title: 'Hidden', privateLabel: true }) }],
+      logs: [record('2026-12-07', true), record(day, false)] },
+    { ...base, id: 'weekly', versions: [{ day: base.start, revision: 1,
+      config: newConfig('custom', { title: 'Weekly plan', cadence: 'weekly', dueDay: 5, time: '09:00', rule: 'done' }) }],
+      logs: [record('2026-12-06', true)] },
+    { ...base, id: 'paused', versions: [{ day: base.start, revision: 1, config: newConfig('iStop') }],
+      pauses: [{ start: day, end: null }], logs: [] },
+    { ...base, id: 'archived', archived: true, versions: [], logs: [] },
+  ], [], [], day, day);
+  assert.deepEqual(summary.map(({ label, status, submitted, completed }) => [label, status, submitted, completed]), [
+    ['Private StelliCard', 'Not achieved', true, false],
+    ['Weekly plan', 'Completed', true, true],
+    ['iStop', 'Paused', false, false],
+  ]);
+});
 
 test('the November 30 setup day ends at Taipei midnight and new cards return to Sundays', () => {
   const early = new Date('2026-11-29T15:59:59Z');
