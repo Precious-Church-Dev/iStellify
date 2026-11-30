@@ -96,6 +96,15 @@ export async function POST(req: Request) {
         )
           throw new HttpError(400, 'Enter a valid positive value for ' + key + '.');
       }
+      if (data.baseline === 'yes') {
+        const age = Number(data.age);
+        if (b.id) throw new HttpError(400, 'Save a new baseline to preserve the previous measurement.');
+        if (!data.weight || !data.height || !Number.isInteger(age) || age < 1 || age > 150 ||
+            !['Male', 'Female', 'Other', 'Prefer not to say'].includes(data.gender))
+          throw new HttpError(400, 'Enter weight, height, age at measurement, and gender.');
+        data.source = 'member';
+        data.units = { weight: 'kg', height: 'cm', age: 'years' };
+      }
     }
     if (
       kind === 'testimony' &&

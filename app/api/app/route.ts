@@ -1,5 +1,7 @@
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
+import { lifeAction, lifeSnapshot } from '@/lib/stelli-life-service';
+import { lifePolicy, lightStreaks, reconcileStreak, syncFragmentTotal } from '@/lib/stelli-rewards';
 import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
 import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 import {
@@ -207,7 +209,7 @@ export async function GET(req: Request) {
       [user.id],
     );
     const commitments = await run(
-      'SELECT c.*,c.start_date::text AS start_date,c.lock_until::text AS lock_until FROM commitments c WHERE c.member_id=$1 AND c.archived=false ORDER BY c.start_date',
+      'SELECT c.*,c.start_date::text AS start_date,c.lock_until::text AS lock_until FROM commitments c WHERE c.member_id=$1 AND c.archived=false AND c.life_type IS NULL ORDER BY c.start_date',
       [subject.id],
     );
     const question =
@@ -246,6 +248,7 @@ export async function GET(req: Request) {
       notifications: notes,
       children,
       commitments,
+      life: await lifeSnapshot(subject.id, today, subject.id === user.id && subject.tag !== 'StelliKids'),
       iBlocks: await loadIBlocks(subject.id),
       question,
       huddleQuestion,
@@ -299,6 +302,8 @@ export async function POST(req: Request) {
       (await run('SELECT timezone FROM members WHERE id=$1', [subject.id]))[0]?.timezone ||
       'Asia/Manila';
     const localToday = localClock(new Date(), zone).day;
+    const life = await lifeAction(b, u, subject, zone);
+    if (life) return life;
     if (b.action === 'uploadDestination') {
       if (!isAdmin(u)) fail('Administrator access required.', 403);
       if (!UPLOAD_CARDS.includes(b.card)) fail('Choose a supported upload card.');
@@ -359,7 +364,7 @@ export async function POST(req: Request) {
         const commitment = !builtInCard(habit)
           ? (
               await db.query(
-                'SELECT habit,duration,planned_time FROM commitments WHERE id=$1 AND member_id=$2 AND archived=false',
+                'SELECT habit,duration,planned_time FROM commitments WHERE id=$1 AND member_id=$2 AND archived=false AND life_type IS NULL',
                 [habit, subject.id],
               )
             ).rows[0]
@@ -450,7 +455,7 @@ export async function POST(req: Request) {
       let physicalCard = '';
       if (!builtInCard(habit)) {
         const c = await run(
-          'SELECT c.*,c.start_date::text AS start_date FROM commitments c WHERE c.id=$1 AND c.member_id=$2 AND c.archived=false',
+          'SELECT c.*,c.start_date::text AS start_date FROM commitments c WHERE c.id=$1 AND c.member_id=$2 AND c.archived=false AND c.life_type IS NULL',
           [habit, subject.id],
         );
         if (!c.length) fail('Habit is unavailable.');
@@ -743,10 +748,11 @@ export async function POST(req: Request) {
           );
         if (draft && log && log.status !== 'draft') {
           await db.query('DELETE FROM fragment_credits WHERE log_id=$1', [id]);
-          await db.query(
-            'UPDATE members SET stellar_fragments=(SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=$1) WHERE id=$1',
-            [subject.id],
-          );
+          if (DAILY.includes(habit)) {
+            const streaks = await lightStreaks(db, subject.id, localToday);
+            await reconcileStreak(db, subject.id, habit, streaks[habit].milestones, await lifePolicy(db));
+          }
+          await syncFragmentTotal(db, subject.id);
         }
         if (!draft) {
           const points = submissionStars(habit, data);
@@ -754,10 +760,11 @@ export async function POST(req: Request) {
             'INSERT INTO fragment_credits(log_id,member_id,points) VALUES($1,$2,$3) ON CONFLICT(log_id) DO UPDATE SET points=excluded.points',
             [id, subject.id, points],
           );
-          await db.query(
-            'UPDATE members SET stellar_fragments=(SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=$1) WHERE id=$1',
-            [subject.id],
-          );
+          if (DAILY.includes(habit)) {
+            const streaks = await lightStreaks(db, subject.id, localToday);
+            await reconcileStreak(db, subject.id, habit, streaks[habit].milestones, await lifePolicy(db));
+          }
+          await syncFragmentTotal(db, subject.id);
           if (grace)
             await db.query("UPDATE unlock_requests SET status='used' WHERE id=$1", [grace.id]);
           if (submissionOpen(habit, period, new Date(), zone, frequency))
@@ -903,21 +910,17 @@ export async function POST(req: Request) {
           ))
       )
         fail('Choose a valid custom schedule.');
-      await query(
-        'INSERT INTO commitments(id,member_id,habit,frequency,planned_time,duration,plan,start_date,lock_until,schedule) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-        [
-          token(),
-          subject.id,
-          name,
-          b.frequency,
-          time,
-          duration,
-          String(b.plan || '').slice(0, 2000),
-          today,
-          lockEnd(today, b.frequency),
-          JSON.stringify(schedule),
-        ],
-      );
+      await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        const history = await db.query('SELECT 1 FROM commitments WHERE member_id=$1 LIMIT 1', [subject.id]);
+        if (history.rows.length && !iBlockWindowOpen(new Date(), zone))
+          fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
+        await db.query(
+          'INSERT INTO commitments(id,member_id,habit,frequency,planned_time,duration,plan,start_date,lock_until,schedule) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+          [token(), subject.id, name, b.frequency, time, duration, String(b.plan || '').slice(0, 2000),
+            localToday, lockEnd(localToday, b.frequency), JSON.stringify(schedule)],
+        );
+      });
       return Response.json({
         ok: true,
         message: 'Habit committed. Its schedule is locked for this commitment window.',
@@ -925,13 +928,12 @@ export async function POST(req: Request) {
     }
     if (b.action === 'archiveCommitment') {
       const rows = await run(
-        'SELECT id,lock_until::text AS lock_until FROM commitments WHERE id=$1 AND member_id=$2',
+        'SELECT id,lock_until::text AS lock_until FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NULL',
         [b.id, subject.id],
       );
       if (!rows.length) fail('Habit not found.', 404);
-      if (String(rows[0].lock_until).slice(0, 10) >= today && !isAdmin(u))
-        fail('This commitment is still locked. An administrator can authorize an exception.');
-      if (isAdmin(u) && !b.reason) fail('Enter a reason for the exception.');
+      if (!iBlockWindowOpen(new Date(), zone) && !(isAdmin(u) && String(b.reason || '').trim()))
+        fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
       await query('UPDATE commitments SET archived=true WHERE id=$1', [b.id]);
       await audit(u.id, 'commitment.archive', b.id, { reason: b.reason || 'window ended' });
       return Response.json({ ok: true });

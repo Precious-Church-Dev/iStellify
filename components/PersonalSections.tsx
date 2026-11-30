@@ -331,6 +331,24 @@ export default function PersonalSections({
   if (view === 'goals')
     return (
       <>
+        {!kids && <section className="panel">
+          <h2>StelliBase measurements</h2>
+          <p className="muted">Use a private baseline to compare later StelliLife weight records.</p>
+          {feedback}
+          <form className="inline-form" onSubmit={(e) => save(e, 'assessment', 'StelliBase baseline')}>
+            <input type="hidden" name="baseline" value="yes" />
+            <label>Measurement date<input type="date" name="measuredOn" max={state.today} defaultValue={state.today} required /></label>
+            <label>Weight (kg)<input name="weight" type="number" min="0.1" max="1000" step="0.1" required /></label>
+            <label>Height (cm)<input name="height" type="number" min="0.1" max="300" step="0.1" required /></label>
+            <label>Age at measurement<input name="age" type="number" min="1" max="150" required /></label>
+            <label>Gender<select name="gender" required defaultValue={state.profile?.gender || ''}>
+              <option value="">Choose</option><option>Male</option><option>Female</option><option>Other</option><option>Prefer not to say</option>
+            </select></label>
+            <button className="button primary" disabled={busy}>Save baseline</button>
+          </form>
+          <ul>{items.filter((item: any) => item.kind === 'assessment' && item.data.baseline === 'yes')
+            .map((item: any) => <li key={item.id}>{item.data.measuredOn} · {item.data.weight} kg · {item.data.height} cm</li>)}</ul>
+        </section>}
         <section className="panel">
           <h2>{kids ? 'SkidiGoal' : 'StelliBase'}</h2>
           <p className="muted">Give your goal a name, a target and a date.</p>

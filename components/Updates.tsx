@@ -1,6 +1,7 @@
 'use client';
 import { iBlockUnlockLabel } from '@/lib/card-blocks';
 import { REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS, isFcgCareGroup } from '@/lib/prd223';
+import { LIFE_CATALOG } from '@/lib/stelli-life';
 import { useEffect, useState } from 'react';
 import { weekStart } from '@/lib/domain';
 import {
@@ -546,12 +547,14 @@ export function Coach({ state, act }: { state: any; act: (b: any) => Promise<any
             e.preventDefault();
             setBusy(true);
             setError('');
-            const data = Object.fromEntries(new FormData(e.currentTarget));
+            const formData = new FormData(e.currentTarget);
+            const data = Object.fromEntries(formData);
             try {
               const saved = await act({
                 action: 'resource',
                 id: editing.id,
                 ...data,
+                lifeCards: formData.getAll('lifeCards'),
                 archived: data.archived === 'on',
               });
               if (cover) {
@@ -604,8 +607,14 @@ export function Coach({ state, act }: { state: any; act: (b: any) => Promise<any
             <input name="videoUrl" type="url" defaultValue={editing.video_url} />
           </label>
           <label>
-            Google Drive document URL
+            Study guide URL (Google Drive or HTTPS for StelliLife cards)
             <input name="documentUrl" type="url" defaultValue={editing.document_url} />
+          </label>
+          <label>
+            StelliLife cards that use this guide
+            <select name="lifeCards" multiple defaultValue={editing.life_cards || []}>
+              {LIFE_CATALOG.map(([id]) => <option key={id}>{id}</option>)}
+            </select>
           </label>
           <label>
             Cover URL (Google Drive)

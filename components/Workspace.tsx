@@ -6,10 +6,12 @@ import Profile from './Profile';
 import RosterGenderImport from './RosterGenderImport';
 import UploadSettings from './UploadSettings';
 import CommitmentForm from './CommitmentForm';
+import StelliLife, { StreakCelebration } from './StelliLife';
+import LifeAdmin from './LifeAdmin';
+import { legacyLifeLabel } from '@/lib/stelli-life';
 import Baptism from './Baptism';
 import { Coach, ChurchCalendar, ReviewDashboard, UnlockQueue, NudgePanel } from './Updates';
 import {
-  LIFE_CARDS,
   REVIEW_STAGE_LABELS,
   canDecideReview,
   cardPeriod,
@@ -60,6 +62,7 @@ import StelliCompanion from './StelliCompanion';
 import MemberAvatar from './MemberAvatar';
 import { InstallControl } from './Pwa';
 import { resolveMascotMood } from '@/lib/stelli-mascot';
+import { iBlockWindowOpen } from '@/lib/card-blocks';
 import {
   MODULES,
   landingModule,
@@ -420,7 +423,8 @@ export default function Workspace() {
   }) => {
     const log = entry(habit, frequency),
       Icon = icons[habit] || Leaf,
-      schedule = lightScheduleDescription(habit);
+      schedule = lightScheduleDescription(habit),
+      streak = s.life?.lightStreaks?.[habit];
     return (
       <button
         className={'habit-card ' + (log && log.status !== 'draft' ? 'completed' : '')}
@@ -445,6 +449,7 @@ export default function Workspace() {
           <h3>{title || habit}</h3>
           <p>{names[habit] || 'A small step toward a meaningful goal'}</p>
           {schedule && <small className="muted">{schedule.window}</small>}
+          {streak && <small className="life-streak-label">Streak {streak.current} · Best {streak.longest} · Next in {streak.next} days</small>}
         </div>
         <div className="habit-bottom">
           {log ? <Badge status={log.status} /> : <span className="muted">Ready when you are</span>}
@@ -643,6 +648,7 @@ export default function Workspace() {
               onReview={() => go('review')}
             />
           )}
+          {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
           {view === 'light' && (
             <>
               <div className="week-strip">
@@ -705,56 +711,21 @@ export default function Workspace() {
           )}
           {view === 'life' && (
             <>
-              <section className="panel">
-                <h2>StelliLife card library</h2>
-                <p className="muted">Choose a card to add to your personal habits.</p>
-                <div className="life-library">
-                  {LIFE_CARDS.map(([name, description]) => (
-                    <button
-                      key={name}
-                      className="life-preset"
-                      onClick={() => {
-                        const plan =
-                          description ||
-                          prompt('Describe your ' + name + ' habit (optional)') ||
-                          '';
-                        act({
-                          action: 'adoptLifeCard',
-                          habit: name,
-                          plan,
-                          subject: s.subject.id,
-                        }).catch((e) => setToast(e.message));
-                      }}
-                    >
-                      <strong>{name}</strong>
-                      <small>{description || 'Personalize your plan'}</small>
-                      <Plus size={14} />
-                    </button>
-                  ))}
-                </div>
-              </section>
-              <section className="panel">
-                <h2>Make a personal commitment</h2>
-                <p className="muted">
-                  Choose a habit and set its planned minutes and start time. You can adjust iBlock
-                  on Sundays from 1:00 to 3:00 PM.
-                </p>
-                <CommitmentForm subject={s.subject.id} act={act} />
-              </section>
+              {s.commitments.length > 0 && <>
               <div className="section-heading">
-                <h2>Your committed habits</h2>
+                <h2>Existing StelliCards</h2>
               </div>
-              {s.commitments.length ? (
+              {(
                 <div className="habit-grid">
                   {s.commitments.map((c: any) => (
                     <div key={c.id}>
-                      <Card habit={c.id} title={c.habit} frequency={c.frequency} />
+                      <Card habit={c.id} title={legacyLifeLabel(c.habit)} frequency={c.frequency} />
                       <p className="fine-print">
-                        Locked through {String(c.lock_until).slice(0, 10)} · {c.plan}
+                        Changes on Sundays, 1:00–3:00 PM ({s.timezone}) · {c.plan}
                       </p>
                       <button
                         className="text-button"
-                        disabled={String(c.lock_until).slice(0, 10) >= s.today}
+                        disabled={!iBlockWindowOpen(now, s.timezone)}
                         onClick={() =>
                           act({
                             action: 'archiveCommitment',
@@ -768,11 +739,10 @@ export default function Workspace() {
                     </div>
                   ))}
                 </div>
-              ) : (
-                <Empty title="Your next habit starts here">
-                  Create a personal commitment above, then log your progress.
-                </Empty>
               )}
+              </>}
+              {s.life?.enabled ? <StelliLife state={s} date={activeDate} now={now} onBaseline={() => go('goals')} act={act} />
+                : <section className="panel"><h2>Custom StelliCard</h2><CommitmentForm subject={s.subject.id} act={act} /></section>}
             </>
           )}
           {view === 'groups' && (
@@ -980,6 +950,7 @@ export default function Workspace() {
                   'import',
                   'uploads',
                   'questions',
+                  'life',
                   'groups',
                   'guardians',
                   'exceptions',
@@ -994,7 +965,7 @@ export default function Workspace() {
                       ? 'Roster import'
                       : t === 'uploads'
                         ? 'Upload destinations'
-                        : t[0].toUpperCase() + t.slice(1)}
+                        : t === 'life' ? 'StelliLife policy' : t[0].toUpperCase() + t.slice(1)}
                   </button>
                 ))}
               </div>
@@ -1082,6 +1053,7 @@ export default function Workspace() {
                   </SimpleForm>
                 </section>
               )}
+              {adminTab === 'life' && s.life?.enabled && <LifeAdmin state={s} act={act} />}
               {adminTab === 'uploads' && (
                 <UploadSettings
                   saved={s.admin.uploadDestinations}

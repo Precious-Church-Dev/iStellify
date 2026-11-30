@@ -4203,3 +4203,19 @@ td .text-button {
 @media (prefers-reduced-motion: reduce) {
   .stelli-companion, .stelli-character { transition: none; }
 }
+.life-commitment { margin-bottom: 1rem; }
+.life-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .45rem; margin: 1rem 0; }
+.life-day { display: grid; gap: .35rem; place-items: center; min-height: 4.25rem; text-align: center; border: 1px solid currentColor; border-radius: .6rem; color: inherit; padding: .45rem .3rem; background: transparent; }
+.life-day:disabled { opacity: .65; }
+.life-day-complete { background: color-mix(in srgb, #27866b 14%, transparent); }
+.life-period { margin: 1rem 0; }
+.life-streak-label { display: block; margin-top: .4rem; }
+.life-celebration { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+.life-celebration img { object-fit: contain; }
+.life-celebration h3, .life-celebration p { margin: .25rem 0; }
+.life-trend { display: grid; gap: .4rem; margin: 1rem 0; }
+.life-trend > div { display: grid; gap: .15rem; }
+.life-trend progress { width: 100%; }
+@media (max-width: 640px) {
+  .life-week { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

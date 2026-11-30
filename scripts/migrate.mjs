@@ -14,10 +14,14 @@ await query(
 );
 const { rows: affected } = await query(`
   SELECT m.id FROM members m
-  WHERE m.stellar_fragments <> (SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=m.id)
+  WHERE m.stellar_fragments <>
+    (SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=m.id)
+    + (SELECT COALESCE(sum(delta),0) FROM fragment_events WHERE member_id=m.id)
     OR EXISTS (
       SELECT 1 FROM logs l LEFT JOIN fragment_credits f ON f.log_id=l.id
-      WHERE l.member_id=m.id AND (
+      WHERE l.member_id=m.id AND NOT EXISTS (
+        SELECT 1 FROM commitments c WHERE c.id=l.habit AND c.member_id=l.member_id AND c.life_type IS NOT NULL
+      ) AND (
         (l.status<>'draft' AND f.log_id IS NULL) OR (l.status='draft' AND f.log_id IS NOT NULL)
       )
     )
@@ -32,7 +36,9 @@ for (const { id } of affected) {
     const { rows: missing } = await db.query(`
       SELECT l.id,l.habit,l.data FROM logs l
       LEFT JOIN fragment_credits f ON f.log_id=l.id
-      WHERE l.member_id=$1 AND l.status<>'draft' AND f.log_id IS NULL
+      WHERE l.member_id=$1 AND l.status<>'draft' AND f.log_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM commitments c WHERE c.id=l.habit AND c.member_id=l.member_id AND c.life_type IS NOT NULL
+      )
     `, [id]);
     for (const log of missing) {
       await db.query(
@@ -41,7 +47,7 @@ for (const { id } of affected) {
       );
     }
     await db.query(
-      'UPDATE members SET stellar_fragments=(SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=$1) WHERE id=$1',
+      'UPDATE members SET stellar_fragments=COALESCE((SELECT sum(points) FROM fragment_credits WHERE member_id=$1),0)+COALESCE((SELECT sum(delta) FROM fragment_events WHERE member_id=$1),0) WHERE id=$1',
       [id],
     );
   });

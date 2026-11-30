@@ -2,6 +2,8 @@ import { query, transaction } from './db.mjs';
 import { iBlockUnlockLabel } from './card-blocks';
 import { audit, HttpError, memberships, token } from './security';
 import { cardPeriod, localClock, submissionOpen, validTimezone, LIFE_CARDS } from './cards';
+import { guideLink, template } from './stelli-life';
+import { iBlockWindowOpen } from './card-blocks';
 import { DAILY, WEEKLY, MONTHLY, validDay } from './domain';
 
 const allHabits = [...DAILY, ...WEEKLY, ...MONTHLY];
@@ -107,7 +109,7 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     pastoralRequests: requests,
     nudgeStats,
     resources: await rows(
-      'SELECT id,section,title,description,category,video_url,document_url,cover_url,position,archived,owner_id,updated_at,cover_body IS NOT NULL AS has_cover FROM coach_resources WHERE archived=false OR $1::boolean ORDER BY position,title',
+      'SELECT id,section,title,description,category,video_url,document_url,cover_url,position,archived,owner_id,updated_at,life_cards,cover_body IS NOT NULL AS has_cover FROM coach_resources WHERE archived=false OR $1::boolean ORDER BY position,title',
       [u.roles.includes('admin')],
     ),
     events: await rows(
@@ -443,22 +445,18 @@ export async function v21Action(
     const preset = LIFE_CARDS.find((c) => c[0] === b.habit);
     if (!preset) deny('Unknown StelliLife card.');
     const frequency = ['iGain', 'iLose', 'iWeigh'].includes(preset[0]) ? 'weekly' : 'daily';
-    const found = await rows(
-      'SELECT id FROM commitments WHERE member_id=$1 AND habit=$2 AND archived=false',
-      [subject.id, preset[0]],
-    );
-    if (!found.length)
-      await query(
+    await transaction(async (db: any) => {
+      await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+      const history = await db.query('SELECT habit,archived FROM commitments WHERE member_id=$1', [subject.id]);
+      if (history.rows.some((item: any) => item.habit === preset[0] && !item.archived)) return;
+      if (history.rows.length && !iBlockWindowOpen(new Date(), zone))
+        deny('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
+      const day = localClock(new Date(), zone).day;
+      await db.query(
         'INSERT INTO commitments(id,member_id,habit,frequency,plan,start_date,lock_until) VALUES($1,$2,$3,$4,$5,$6,$6)',
-        [
-          token(),
-          subject.id,
-          preset[0],
-          frequency,
-          String(b.plan || preset[1]).slice(0, 2000),
-          today,
-        ],
+        [token(), subject.id, preset[0], frequency, String(b.plan || preset[1]).slice(0, 2000), day],
       );
+    });
     return Response.json({ ok: true, message: preset[0] + ' added to your habits.' });
   }
   if (b.action === 'resource') {
@@ -474,13 +472,21 @@ export async function v21Action(
         String(b.description || '').length > 4000
       )
         deny('Select a section, title and description.');
+      const lifeCards = Array.isArray(b.lifeCards)
+        ? [...new Set(b.lifeCards.filter((id: unknown) => typeof id === 'string' && template(id)))].slice(0, 18)
+        : null;
+      let doc;
+      try {
+        doc = lifeCards?.length ? guideLink(b.documentUrl) : mediaUrl(b.documentUrl, true);
+      } catch (e) {
+        deny((e as Error).message);
+      }
       const video = mediaUrl(b.videoUrl),
-        doc = mediaUrl(b.documentUrl, true),
         cover = mediaUrl(b.coverUrl);
       const pos = Number(b.position || 0);
       if (!Number.isInteger(pos) || Math.abs(pos) > 100000) deny('Enter a valid display order.');
       await query(
-        `INSERT INTO coach_resources(id,section,title,description,category,video_url,document_url,cover_url,position,archived,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET section=excluded.section,title=excluded.title,description=excluded.description,category=excluded.category,video_url=excluded.video_url,document_url=excluded.document_url,cover_url=excluded.cover_url,position=excluded.position,archived=excluded.archived,updated_at=now()`,
+        `INSERT INTO coach_resources(id,section,title,description,category,video_url,document_url,cover_url,position,archived,owner_id,life_cards) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET section=excluded.section,title=excluded.title,description=excluded.description,category=excluded.category,video_url=excluded.video_url,document_url=excluded.document_url,cover_url=excluded.cover_url,position=excluded.position,archived=excluded.archived,life_cards=COALESCE($13::text[],coach_resources.life_cards),updated_at=now()`,
         [
           id,
           b.section,
@@ -493,6 +499,8 @@ export async function v21Action(
           pos,
           Boolean(b.archived),
           u.id,
+          lifeCards ?? [],
+          lifeCards,
         ],
       );
     }

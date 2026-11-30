@@ -104,3 +104,49 @@ ALTER TABLE members ADD COLUMN IF NOT EXISTS digital_inote BOOLEAN NOT NULL DEFA
 ALTER TABLE card_iblocks ADD COLUMN IF NOT EXISTS planned_day TEXT CHECK(planned_day IN ('Saturday','Sunday'));
 ALTER TABLE commitments ADD COLUMN IF NOT EXISTS water_target_ml INTEGER NOT NULL DEFAULT 2500 CHECK(water_target_ml BETWEEN 250 AND 20000);
 ALTER TABLE logs ADD COLUMN IF NOT EXISTS required_servant_reviews INTEGER CHECK(required_servant_reviews IN (2,3));
+ALTER TABLE commitments ADD COLUMN IF NOT EXISTS life_type TEXT;
+ALTER TABLE commitments ADD COLUMN IF NOT EXISTS life_end DATE;
+ALTER TABLE commitments ADD COLUMN IF NOT EXISTS life_paused BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE commitments ADD COLUMN IF NOT EXISTS life_paused_from DATE;
+ALTER TABLE commitments ADD COLUMN IF NOT EXISTS life_request TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS managed_life_request_idx ON commitments(member_id,life_request) WHERE life_request IS NOT NULL;
+CREATE TABLE IF NOT EXISTS life_configs (
+  card_id TEXT NOT NULL REFERENCES commitments(id),
+  effective_day DATE NOT NULL,
+  revision INTEGER NOT NULL,
+  config JSONB NOT NULL,
+  PRIMARY KEY(card_id,effective_day,revision)
+);
+CREATE TABLE IF NOT EXISTS life_change_drafts (
+  member_id TEXT NOT NULL REFERENCES members(id),
+  draft_id TEXT NOT NULL,
+  spec JSONB NOT NULL,
+  PRIMARY KEY(member_id,draft_id)
+);
+CREATE TABLE IF NOT EXISTS life_pauses (
+  id TEXT PRIMARY KEY,
+  card_id TEXT NOT NULL REFERENCES commitments(id),
+  start_day DATE NOT NULL,
+  end_day DATE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS life_active_pause_idx ON life_pauses(card_id) WHERE end_day IS NULL;
+CREATE TABLE IF NOT EXISTS fragment_events (
+  id TEXT PRIMARY KEY,
+  member_id TEXT NOT NULL REFERENCES members(id),
+  card_id TEXT NOT NULL,
+  occurrence TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('completion','streak')),
+  policy_version INTEGER NOT NULL,
+  delta INTEGER NOT NULL CHECK (delta<>0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fragment_events_member_idx ON fragment_events(member_id,card_id,reason,occurrence);
+CREATE TABLE IF NOT EXISTS life_streak_milestones (
+  member_id TEXT NOT NULL REFERENCES members(id),
+  card_id TEXT NOT NULL,
+  day DATE NOT NULL,
+  active BOOLEAN NOT NULL,
+  celebrated BOOLEAN NOT NULL DEFAULT false,
+  PRIMARY KEY(member_id,card_id,day)
+);
+ALTER TABLE coach_resources ADD COLUMN IF NOT EXISTS life_cards TEXT[] NOT NULL DEFAULT '{}';
