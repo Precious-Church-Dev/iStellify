@@ -5,7 +5,7 @@ import {
   driveToken,
 } from '@/lib/drive-storage';
 import { builtInCard, childCard } from '@/lib/card-block-storage';
-import { uploadDestinationKey } from '@/lib/upload-destinations';
+import { acceptsAttachment, imageEvidence, uploadDestinationKey } from '@/lib/upload-destinations';
 import { localClock } from '@/lib/cards';
 import { query, transaction } from '@/lib/db.mjs';
 import { audit, HttpError, memberships, requireUser, sameOrigin, token } from '@/lib/security';
@@ -20,6 +20,7 @@ export async function POST(req: Request) {
       file = f.get('file'),
       subject = String(f.get('subject') || u.id),
       habit = String(f.get('habit') || '');
+    if (!acceptsAttachment(habit)) throw new HttpError(400, 'This card does not accept attachments.');
     if (subject !== u.id) {
       const g = await query('SELECT 1 FROM guardian_links WHERE guardian_id=$1 AND child_id=$2', [
         u.id,
@@ -57,6 +58,8 @@ export async function POST(req: Request) {
     if (!member) throw new HttpError(404, 'Member is unavailable.');
     if (habit === 'iTithes' && !mime.startsWith('image/'))
       throw new HttpError(400, 'Choose an image of the digital transaction.');
+    if (imageEvidence(habit) && !mime.startsWith('image/'))
+      throw new HttpError(400, 'Choose a PNG, JPEG, WEBP or HEIC image.');
     let card = '';
     if (habit && builtInCard(habit)) {
       if (member.tag === 'StelliKids' && !childCard(habit))

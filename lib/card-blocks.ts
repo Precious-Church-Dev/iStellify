@@ -1,7 +1,8 @@
 import { fragments, localClock, PRAYER_TYPES, READ_TYPES } from './cards.ts';
 import { DAILY, MONTHLY, WEEKLY } from './domain.ts';
+import { praiseDeadline } from './prd223.ts';
 
-export type IBlock = { duration: number; plannedTime: string };
+export type IBlock = { duration: number; plannedTime: string; plannedDay?: 'Saturday' | 'Sunday' };
 export type SavedIBlock = IBlock & { habit: string; effectiveDay: string };
 export type CommitmentBlock = { duration: number; planned_time?: string };
 
@@ -30,19 +31,19 @@ export function readIBlock(duration: unknown, plannedTime: unknown): IBlock | nu
     : null;
 }
 
-export function fixedIBlock(habit: string): {
+export function fixedIBlock(habit: string, attendance?: unknown): {
   timingLabel: string;
   timingQuestion: string;
   plannedTime?: string;
   targetEndTime?: string;
 } | undefined {
   if (habit === 'iPraise') {
-    const plannedTime = '08:30';
+    const plannedTime = praiseDeadline(attendance);
     const time = displayBlockTime(plannedTime);
     return {
       plannedTime,
-      timingLabel: time + ' onwards',
-      timingQuestion: 'Did you join at or after ' + time + '?',
+      timingLabel: attendance ? time : '8:30 AM online · 9:00 AM onsite / ODOW',
+      timingQuestion: 'Did you join on or before ' + time + '?',
     };
   }
   if (habit === 'iCare') {
@@ -52,6 +53,13 @@ export function fixedIBlock(habit: string): {
       targetEndTime: '12:00',
     };
   }
+}
+
+export function timingQuestion(habit: string, attendance?: unknown) {
+  if (habit === 'iNote') return 'Did you complete logging of biblical notes (iNote) before 5:00 PM?';
+  if (habit === 'iSpeak') return 'Did you complete your iSpeak answer before Sunday 5:00 PM?';
+  if (habit === 'iRate') return 'Did you submit your iRate before Sunday 8:00 AM?';
+  return fixedIBlock(habit, attendance)?.timingQuestion;
 }
 
 export function cardIBlock(
@@ -67,7 +75,10 @@ export function cardIBlock(
 }
 
 export function logIBlock(data: Record<string, unknown> | undefined) {
-  return readIBlock(data?.plannedDuration, data?.plannedTime);
+  const saved = readIBlock(data?.plannedDuration, data?.plannedTime);
+  return saved && (data?.plannedDay === 'Saturday' || data?.plannedDay === 'Sunday')
+    ? { ...saved, plannedDay: data.plannedDay } as IBlock
+    : saved;
 }
 
 export function wasOnTime(data: Record<string, unknown>): boolean | undefined {

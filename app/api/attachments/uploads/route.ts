@@ -9,7 +9,7 @@ import {
 } from '@/lib/drive-storage';
 import { builtInCard, childCard } from '@/lib/card-block-storage';
 import { localClock } from '@/lib/cards';
-import { uploadDestinationKey } from '@/lib/upload-destinations';
+import { acceptsAttachment, imageEvidence, uploadDestinationKey } from '@/lib/upload-destinations';
 import { beginDriveUpload, driveUploadProgress, type DriveProgress } from '@/lib/resumable-drive';
 import {
   attachmentMime,
@@ -51,6 +51,7 @@ async function authorizeSubject(actor: string, subject: string) {
 
 async function policyFor(actor: string, subject: string, habit: string) {
   await authorizeSubject(actor, subject);
+  if (!acceptsAttachment(habit)) throw new HttpError(400, 'This card does not accept attachments.');
   const member = (
     await query('SELECT pcm,name,timezone,tag FROM members WHERE id=$1 AND active=true', [subject])
   ).rows[0];
@@ -223,6 +224,8 @@ export async function POST(req: Request) {
       );
     if (card === 'iTithes' && !mime.startsWith('image/'))
       throw new HttpError(400, 'Choose an image of the digital transaction.');
+    if (imageEvidence(card) && !mime.startsWith('image/'))
+      throw new HttpError(400, 'Choose a PNG, JPEG, WEBP or HEIC image.');
     if (
       !policy.folderId &&
       !(card === 'iNote' && mime.startsWith('image/') && legacyNotesDriveConfigured())

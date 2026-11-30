@@ -100,3 +100,6 @@ CREATE TABLE IF NOT EXISTS attachment_uploads (
 );
 CREATE INDEX IF NOT EXISTS attachment_uploads_owner ON attachment_uploads(owner_id,expires_at);
 ALTER TABLE attachment_uploads ADD COLUMN IF NOT EXISTS upload_habit TEXT NOT NULL DEFAULT 'iNote';
+ALTER TABLE members ADD COLUMN IF NOT EXISTS digital_inote BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE card_iblocks ADD COLUMN IF NOT EXISTS planned_day TEXT CHECK(planned_day IN ('Saturday','Sunday'));
+ALTER TABLE commitments ADD COLUMN IF NOT EXISTS water_target_ml INTEGER NOT NULL DEFAULT 2500 CHECK(water_target_ml BETWEEN 250 AND 20000);

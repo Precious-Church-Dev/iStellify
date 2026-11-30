@@ -84,7 +84,11 @@ test('review corrections and the iTithes audit handoff obey distinct boundaries'
   }
   assert.equal(submissionOpen('iNote', period, at('16:30:00')), true);
   const tithe = { habit: 'iTithes', period, status: 'pending' };
-  const checked = { ...tithe, status: 'confirmed', reviewed_stages: ['groupAuditor' as const] };
+  const checked = {
+    ...tithe,
+    reviewed_stages: ['groupAuditor' as const],
+    review_decisions: { groupAuditor: 'confirmed' },
+  };
   assert.equal(reviewPhase('iTithes', period, 'leader', at('14:00:00')), 'unavailable');
   assert.equal(canDecideReview(tithe, 'groupAuditor', at('14:00:00')), true);
   assert.equal(canDecideReview(tithe, 'groupAuditor', at('16:00:00')), false);
@@ -92,6 +96,8 @@ test('review corrections and the iTithes audit handoff obey distinct boundaries'
   assert.equal(canDecideReview(checked, 'groupAuditor', at('18:00:00')), false);
   assert.equal(canDecideReview(checked, 'churchAuditor', at('17:59:59')), false);
   assert.equal(canDecideReview(checked, 'churchAuditor', at('18:00:00')), true);
+  assert.equal(canDecideReview(tithe, 'churchAuditor', at('18:00:00')), false);
+  assert.equal(canDecideReview({ ...checked, own_review_stages: ['groupAuditor'] }, 'churchAuditor', at('18:00:00')), false);
   assert.equal(canDecideReview(checked, 'churchAuditor', new Date('2026-12-03T00:00:00+08:00')), true);
 });
 test('fragment totals use unique binary activities and mood resets after completion', () => {

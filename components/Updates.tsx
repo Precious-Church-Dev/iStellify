@@ -1,5 +1,6 @@
 'use client';
 import { iBlockUnlockLabel } from '@/lib/card-blocks';
+import { REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS } from '@/lib/prd223';
 import { useEffect, useState } from 'react';
 import { weekStart } from '@/lib/domain';
 import {
@@ -347,9 +348,11 @@ export function ReviewDashboard({
             window = LIGHT_SCHEDULE[habit]!.review![stage]!,
             schedule = reviewScheduleDescription(habit, stage)!,
             phase = reviewPhase(habit, period, stage, now, state.timezone);
-          const stageStatus = (log: any) =>
-            log.review_decisions?.[stage] ??
-            (stage === 'churchAuditor' || log.reviewed_stages.length ? 'pending' : log.status);
+          const servantReview = stage === 'leader' && SERVANT_VERIFIED_CARDS.includes(habit);
+          const stageStatus = (log: any) => servantReview
+            ? log.status
+            : log.review_decisions?.[stage] ??
+              (stage === 'churchAuditor' || log.reviewed_stages.length ? 'pending' : log.status);
           const c = localClock(now, state.timezone),
             target = habit === 'iShare' ? lastSunday(period) : period,
             remaining = Math.max(
@@ -377,7 +380,7 @@ export function ReviewDashboard({
               <header>
                 <h3>{habit}Check</h3>
                 <span className={'badge ' + (phase === 'open' ? 'confirmed' : 'draft')}>
-                  {phase === 'open' ? 'Review open' : phase === 'corrections' ? 'Corrections only' :
+                  {phase === 'open' || (phase === 'corrections' && servantReview) ? 'Review open' : phase === 'corrections' ? 'Corrections only' :
                     phase === 'upcoming' ? 'Upcoming' : 'Locked'}
                 </span>
               </header>
@@ -388,7 +391,7 @@ export function ReviewDashboard({
                 {phase === 'open' && window.end !== undefined
                   ? `Closes in ${Math.floor(remaining / 3600)}h ${Math.floor((remaining % 3600) / 60)}m ${remaining % 60}s`
                   : phase === 'corrections'
-                    ? 'Existing reviews can be corrected until the lock.'
+                    ? servantReview ? 'Servant confirmations remain open until the lock.' : 'Existing reviews can be corrected until the lock.'
                     : phase === 'locked' ? 'Read-only' : null}
               </p>
               <div className="check-counts">
@@ -402,6 +405,7 @@ export function ReviewDashboard({
                     <strong>{l.nickname || l.name}</strong>
                     <small>
                       {l.pcm} · {new Date(l.created_at).toLocaleString()}
+                      {servantReview ? ` · ${l.servant_confirmations ?? 0}/${REQUIRED_SERVANT_REVIEWS} confirmations` : ''}
                       {canDecideReview(l, stage, now) ? ' · Review available' : ''}
                     </small>
                   </div>

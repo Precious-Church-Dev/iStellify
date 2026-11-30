@@ -4,7 +4,7 @@ import type { SavedIBlock } from './card-blocks';
 
 export async function loadIBlocks(memberId: string, db = { query }): Promise<SavedIBlock[]> {
   const { rows } = await db.query(
-    'SELECT habit,effective_day::text AS "effectiveDay",duration,planned_time AS "plannedTime" FROM card_iblocks WHERE member_id=$1 ORDER BY effective_day DESC',
+    'SELECT habit,effective_day::text AS "effectiveDay",duration,planned_time AS "plannedTime",planned_day AS "plannedDay" FROM card_iblocks WHERE member_id=$1 ORDER BY effective_day DESC',
     [memberId],
   );
   return rows;

@@ -1,5 +1,41 @@
-import { migrate, database } from '../lib/db.mjs';
+import { migrate, database, query, transaction } from '../lib/db.mjs';
+import { submissionStars } from '../lib/card-blocks.ts';
+
 await migrate();
+const { rows: affected } = await query(`
+  SELECT m.id FROM members m
+  WHERE m.stellar_fragments <> (SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=m.id)
+    OR EXISTS (
+      SELECT 1 FROM logs l LEFT JOIN fragment_credits f ON f.log_id=l.id
+      WHERE l.member_id=m.id AND (
+        (l.status<>'draft' AND f.log_id IS NULL) OR (l.status='draft' AND f.log_id IS NOT NULL)
+      )
+    )
+`);
+for (const { id } of affected) {
+  await transaction(async (db) => {
+    await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [id]);
+    await db.query(
+      "DELETE FROM fragment_credits WHERE member_id=$1 AND log_id IN (SELECT id FROM logs WHERE member_id=$1 AND status='draft')",
+      [id],
+    );
+    const { rows: missing } = await db.query(`
+      SELECT l.id,l.habit,l.data FROM logs l
+      LEFT JOIN fragment_credits f ON f.log_id=l.id
+      WHERE l.member_id=$1 AND l.status<>'draft' AND f.log_id IS NULL
+    `, [id]);
+    for (const log of missing) {
+      await db.query(
+        'INSERT INTO fragment_credits(log_id,member_id,points) VALUES($1,$2,$3) ON CONFLICT(log_id) DO NOTHING',
+        [log.id, id, submissionStars(log.habit, log.data)],
+      );
+    }
+    await db.query(
+      'UPDATE members SET stellar_fragments=(SELECT COALESCE(sum(points),0) FROM fragment_credits WHERE member_id=$1) WHERE id=$1',
+      [id],
+    );
+  });
+}
 console.log('Database schema ready.');
 const db = await database();
 if (db.end) await db.end();

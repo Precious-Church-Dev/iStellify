@@ -9,12 +9,16 @@ import {
   fixedIBlock,
   logIBlock,
   readIBlock,
+  timingQuestion,
   wasOnTime,
 } from '@/lib/card-blocks';
 import IBlockPanel from './IBlockPanel';
 import CardAttachment from './CardAttachment';
+import SharingAttempts from './SharingAttempts';
 import StelliLightSchedule from './StelliLightSchedule';
-import { attachmentRequirement } from '@/lib/upload-destinations';
+import { acceptsAttachment, attachmentRequirement, imageEvidence } from '@/lib/upload-destinations';
+import { cents } from '@/lib/domain';
+import { BSM_FIELDS, PRAISE_ABSENCE_REASONS, PRAISE_ATTENDANCE } from '@/lib/prd223';
 type Props = {
   state: any;
   habit: string;
@@ -46,17 +50,31 @@ export default function HabitForm({
     [unlock, setUnlock] = useState(false),
     [reason, setReason] = useState(''),
     [care, setCare] = useState(''),
+    [attendance, setAttendance] = useState(existing?.data?.attendance || ''),
+    [onTime, setOnTime] = useState(() => {
+      const value = wasOnTime(existing?.data || {});
+      return value === undefined ? '' : value ? 'yes' : 'no';
+    }),
     [noteMode, setNoteMode] = useState(
-      existing?.data?.noteMode ||
-        (existing?.data?.attachmentId && existing?.data?.digitalNotes !== true
-          ? 'written'
-          : 'digital'),
+      (state.digitalINote || existing?.status !== 'draft' && existing?.data) &&
+        (existing?.data?.noteMode === 'digital' || existing?.data?.digitalNotes === true ||
+          (!existing?.data?.noteMode && !existing?.data?.attachmentId && (
+            existing?.data?.notes || BSM_FIELDS.some((field) => existing?.data?.[field.legacy])
+          )))
+        ? 'digital'
+        : 'written',
     ),
     [answerMode, setAnswerMode] = useState(
       existing?.data?.answerMode ||
         (existing?.data?.attachmentId && !existing?.data?.answer ? 'written' : 'digital'),
     ),
     [method, setMethod] = useState(existing?.data?.method || 'Cash'),
+    [titheAmounts, setTitheAmounts] = useState<Record<string, string>>({
+      gift: existing?.data?.gift ?? '0',
+      offering: existing?.data?.offering ?? '0',
+      tithes: existing?.data?.tithes ?? '0',
+      bob: existing?.data?.bob ?? '0',
+    }),
     [clock, setClock] = useState(new Date()),
     [rating, setRating] = useState(Number(existing?.data?.rating || 0));
   useEffect(() => {
@@ -75,21 +93,29 @@ export default function HabitForm({
         Date.parse(r.expires_at) > Date.now(),
     );
   const d = existing?.data || {};
-  const fixed = fixedIBlock(habit);
+  const fixed = fixedIBlock(habit, attendance);
   const block = fixed
     ? null
     : ((existing?.status !== 'draft' ? logIBlock(d) : null) ??
       cardIBlock(state.iBlocks || [], habit, date) ??
       cardIBlock(state.iBlocks || [], habit, state.today));
-  const timing = fixed?.targetEndTime && !d.targetEndTime ? undefined : wasOnTime(d);
+  const completionQuestion = timingQuestion(habit, attendance);
+  const canAttach = acceptsAttachment(habit) &&
+    (!['iNote', 'iSpeak'].includes(habit) || Boolean(attachmentRequirement(habit, { noteMode, answerMode })));
   const requiredUpload = attachmentRequirement(habit, { noteMode, answerMode, method });
-  const specialUpload = ['iNote', 'iSpeak', 'iTithes'].includes(habit);
   const uploadLabel =
     habit === 'iNote'
       ? 'Upload written iNote'
       : habit === 'iSpeak'
         ? 'Upload written answer'
-        : 'Upload transaction screenshot';
+        : habit === 'iTithes' ? 'Upload transaction screenshot (optional)' : undefined;
+  let grandTotal: number | undefined;
+  if (habit === 'iTithes') {
+    try {
+      grandTotal = cents(titheAmounts.gift) + cents(titheAmounts.offering) +
+        cents(titheAmounts.tithes) - cents(titheAmounts.bob);
+    } catch {}
+  }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -104,13 +130,13 @@ export default function HabitForm({
       data.plannedTime = block.plannedTime;
       data.plannedDuration = block.duration;
     }
-    if (attachment && (!specialUpload || requiredUpload)) data.attachmentId = attachment;
+    if (attachment && canAttach) data.attachmentId = attachment;
     if (habit === 'iNote') {
       data.noteMode = noteMode;
       data.digitalNotes = noteMode === 'digital';
-      data.bup = new FormData(e.currentTarget).getAll('bup');
     }
     if (habit === 'iSpeak') data.answerMode = answerMode;
+    if (habit === 'iShare') data.sharingAttempts = JSON.parse(data.sharingAttempts || '[]');
     const support = {
       kind: data.careKind,
       recipient: data.careRecipient,
@@ -231,15 +257,27 @@ export default function HabitForm({
                   </div>
                 )}
                 {habit === 'iPraise' && (
-                  <label>
-                    Worship attendance
-                    <select name="attendance" defaultValue={d.attendance || ''} required>
-                      <option value="">Choose attendance</option>
-                      <option>Online</option>
-                      <option>Onsite</option>
-                      <option>Absent</option>
-                    </select>
-                  </label>
+                  <>
+                    <label>
+                      Worship attendance
+                      <select name="attendance" value={attendance} required onChange={(event) => {
+                        setAttendance(event.target.value);
+                        setOnTime('');
+                      }}>
+                        <option value="">Choose attendance</option>
+                        {PRAISE_ATTENDANCE.map((item) => (
+                          <option key={item} value={item}>{item === 'ODOW' ? 'ODOW (Online During Onsite Worship)' : item}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {attendance === 'Absent' && <label>
+                      Reason for missing worship
+                      <select name="reason" defaultValue={d.reason || ''} required>
+                        <option value="">Choose reason</option>
+                        {PRAISE_ABSENCE_REASONS.map((item) => <option key={item}>{item}</option>)}
+                      </select>
+                    </label>}
+                  </>
                 )}
                 {habit === 'iCare' && (
                   <>
@@ -252,7 +290,8 @@ export default function HabitForm({
                     </label>
                     <label>
                       Did you attend Care Group?
-                      <select name="attendance" defaultValue={d.attendance || ''} required>
+                      <select name="attendance" value={attendance} required
+                        onChange={(event) => setAttendance(event.target.value)}>
                         <option value="">Choose attendance</option>
                         <option>Yes</option>
                         <option>No</option>
@@ -275,69 +314,36 @@ export default function HabitForm({
                     <label>
                       iNote format
                       <select value={noteMode} onChange={(e) => setNoteMode(e.target.value)}>
-                        <option value="digital">Digital</option>
                         <option value="written">Written</option>
+                        {(state.digitalINote || noteMode === 'digital') && (
+                          <option value="digital" disabled={!state.digitalINote}>Digital</option>
+                        )}
                       </select>
                     </label>
                     <fieldset hidden={noteMode !== 'digital'} disabled={noteMode !== 'digital'}>
-                      <fieldset>
-                        <legend>BUP · Biblical Underlying Principle</legend>
-                        {[
-                          'Direct God',
-                          'Direct Prophet',
-                          'Written Prophet',
-                          'Direct Jesus',
-                          'Direct Disciples',
-                          'Written Disciples',
-                        ].map((name, i) => (
-                          <label className="check-card" key={name}>
-                            <input
-                              name="bup"
-                              value={name}
-                              type="checkbox"
-                              defaultChecked={d.bup?.includes(name)}
-                            />
-                            BUP{i + 1} · {name}
-                          </label>
-                        ))}
-                      </fieldset>
                       <div className="form-grid">
-                        {[
-                          'Whole Context',
-                          'Source',
-                          'Receiver',
-                          'Relation',
-                          'Topic',
-                          'Outline',
-                          'Logic',
-                          'Application',
-                          'Observe',
-                          'Insight',
-                          'Connected Verse',
-                          'Interpretation',
-                        ].map((name, i) => (
-                          <label key={name}>
-                            BSF{i + 1} · {name}
+                        {BSM_FIELDS.map(({ label, legacy }, i) => (
+                          <label key={label}>
+                            BSM {i + 1} · {label}
                             <textarea
-                              name={'bsf' + (i + 1)}
+                              name={'bsm' + (i + 1)}
                               rows={2}
                               maxLength={2000}
-                              defaultValue={d['bsf' + (i + 1)]}
+                              defaultValue={d['bsm' + (i + 1)] ?? d[legacy]}
                             />
                           </label>
                         ))}
                       </div>
-                      <label>
-                        Message notes
-                        <textarea name="notes" rows={6} defaultValue={d.notes} maxLength={12000} />
-                      </label>
+                      {!editable && !d.bsm1 && d.notes && (
+                        <label>Previous message notes <textarea rows={4} defaultValue={d.notes} readOnly /></label>
+                      )}
                     </fieldset>
                   </>
                 )}
                 {habit === 'iSpeak' && (
                   <>
                     <p className="question">
-                      {question?.text || 'A leader has not published this week’s question yet.'}
+                      {(!editable && d.question?.text) || question?.text || 'An admin has not published this week’s question yet.'}
                     </p>
                     <label>
                       Answer format
@@ -375,7 +381,10 @@ export default function HabitForm({
                             name={key}
                             min="0"
                             step="0.01"
-                            defaultValue={d[key] ?? '0'}
+                            value={titheAmounts[key]}
+                            onChange={(event) => setTitheAmounts({
+                              ...titheAmounts, [key]: event.target.value,
+                            })}
                             required
                           />
                         </label>
@@ -385,6 +394,7 @@ export default function HabitForm({
                       Reason if tithes are zero
                       <input
                         name="zeroReason"
+                        required={Number(titheAmounts.tithes) === 0}
                         defaultValue={d.zeroReason}
                         placeholder="For example, unemployed"
                       />
@@ -420,13 +430,11 @@ export default function HabitForm({
                         ))}
                       </select>
                     </label>
-                    <p className="fine-print">
-                      Net remittance = Gift + Offering + Tithes − Breaking of Bread. This records a
-                      declaration; it does not transfer money.
-                    </p>
+                    <p>Grand Total · {grandTotal === undefined ? '—' :
+                      new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(grandTotal / 100)}</p>
                   </>
                 )}
-                {requiredUpload && (
+                {canAttach && (
                   <CardAttachment
                     habit={habit}
                     subject={subject}
@@ -435,8 +443,8 @@ export default function HabitForm({
                     onChange={setAttachment}
                     onUploading={setUploading}
                     label={uploadLabel}
-                    required
-                    imageOnly={habit === 'iTithes'}
+                    required={Boolean(requiredUpload)}
+                    imageOnly={imageEvidence(habit)}
                   />
                 )}
                 {habit === 'iRate' && (
@@ -559,6 +567,8 @@ export default function HabitForm({
                 )}
                 {habit === 'iShare' && (
                   <>
+                    <SharingAttempts data={d} />
+                    <h3>Sharing Huddle and Reflection</h3>
                     <label>
                       Monthly huddle attendance
                       <select name="attendance" defaultValue={d.attendance || 'No'}>
@@ -566,25 +576,10 @@ export default function HabitForm({
                         <option>No</option>
                       </select>
                     </label>
+                    <p className="question">{(!editable && d.huddleQuestion?.text) || state.huddleQuestion?.text || 'An admin has not published this month’s Huddle question yet.'}</p>
                     <label>
-                      Sharing strategy
-                      <textarea name="strategy" required defaultValue={d.strategy} />
-                    </label>
-                    <label>
-                      Person or alias
-                      <input name="sharee" defaultValue={d.sharee} />
-                    </label>
-                    <label>
-                      Seeded names / aliases
-                      <input name="seeded" defaultValue={d.seeded} />
-                    </label>
-                    <label>
-                      Bearing fruit · names / aliases
-                      <input name="bear" defaultValue={d.bear} />
-                    </label>
-                    <label>
-                      Actions, results, learnings and support needed
-                      <textarea name="results" defaultValue={d.results} />
+                      Reflection
+                      <textarea name="reflection" maxLength={12000} defaultValue={d.reflection} required={Boolean(state.huddleQuestion)} />
                     </label>
                     <small className="muted">Use an alias when a full name is unnecessary.</small>
                   </>
@@ -621,7 +616,7 @@ export default function HabitForm({
                   <strong>iLog</strong>
                   <p>Save your completion for this period</p>
                 </div>
-                <div className="form-grid">
+                {!cardWasAbsent(habit, { attendance }) && <div className="form-grid">
                   {!fixed && (
                     <label>
                       iBlock A · Actual minutes
@@ -636,45 +631,32 @@ export default function HabitForm({
                     </label>
                   )}
                   <label>
-                    {fixed
-                      ? 'iBlock A · ' + fixed.timingQuestion
+                    {completionQuestion
+                      ? 'iBlock B · ' + completionQuestion
                       : block
                         ? 'iBlock B · Did you start at ' + displayBlockTime(block.plannedTime) + '?'
                         : 'iBlock B · Timing'}
                     <select
                       name="completedOnTime"
                       disabled={!fixed && !block}
-                      defaultValue={timing === undefined ? '' : timing ? 'yes' : 'no'}
+                      value={onTime}
+                      onChange={(event) => setOnTime(event.target.value)}
                     >
                       <option value="">Choose Yes or No</option>
                       <option value="yes">Yes</option>
                       <option value="no">No</option>
                     </select>
                   </label>
-                </div>
-                <label>
-                  Additional iAct actions · one per line
-                  <textarea
-                    name="extraActions"
-                    rows={2}
-                    maxLength={1000}
-                    defaultValue={d.extraActions}
-                  />
-                </label>
+                </div>}
+                {habit === 'iPraise' && attendance !== 'Absent' && onTime === 'no' && (
+                  <label>Reason for joining late
+                    <textarea name="lateReason" defaultValue={d.lateReason} maxLength={4000} required />
+                  </label>
+                )}
                 <label>
                   Journal
                   <textarea name="journal" rows={3} maxLength={12000} defaultValue={d.journal} />
                 </label>
-                {!specialUpload && (
-                  <CardAttachment
-                    habit={habit}
-                    subject={subject}
-                    disabled={busy || !editable}
-                    attachment={attachment}
-                    onChange={setAttachment}
-                    onUploading={setUploading}
-                  />
-                )}
                 {existing && (
                   <p className="fine-print">
                     Correcting this entry creates a new revision and resets its verification.

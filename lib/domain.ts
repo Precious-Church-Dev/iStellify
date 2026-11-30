@@ -1,3 +1,5 @@
+import { SERVANT_VERIFIED_CARDS } from './prd223.ts';
+
 export type Person = {
   id: string;
   pcm: string;
@@ -59,7 +61,8 @@ export function tithe(data: Record<string, unknown>) {
     bob = cents(data.bob);
   if (bob > gift + offering + tithes)
     throw new Error('Breaking of Bread cannot exceed Gift + Offering + Tithes.');
-  if (!tithes && !data.zeroReason) throw new Error('Please provide a reason for zero tithes.');
+  if (!tithes && !String(data.zeroReason ?? '').trim())
+    throw new Error('Please provide a reason for zero tithes.');
   if (bob && !data.bobReason) throw new Error('Please provide a Breaking of Bread reason.');
   const net = gift + offering + tithes - bob;
   if (net && !['Cash', 'E-Wallet', 'Bank Transfer'].includes(String(data.method)))
@@ -81,6 +84,8 @@ export function reviewStages(
     if (admin || user.roles.includes('auditor')) stages.push('churchAuditor');
     return stages;
   }
+  if (SERVANT_VERIFIED_CARDS.includes(log.habit))
+    return assigned.some((s) => s.kind === 'care' && s.roles.includes('servant')) ? ['leader'] : [];
   return admin ||
     user.roles.includes('pastor') ||
     assigned.some((s) => s.roles.some((r) => ['servant', 'captain'].includes(r)))

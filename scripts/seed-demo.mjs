@@ -15,6 +15,8 @@ const sample = [
   ['PCM0006', 'Casey Guardian', [], 'iStellify'],
   ['PCM0007', 'Jamie Child', [], 'StelliKids'],
   ['PCM0008', 'Morgan Other Group', [], 'iStellify'],
+  ['PCM0009', 'Avery Servant', [], 'iStellify'],
+  ['PCM0010', 'Riley Servant', [], 'iStellify'],
 ];
 await transaction(async (db) => {
   for (const [pcm, name, roles, tag] of sample) {
@@ -40,6 +42,8 @@ await transaction(async (db) => {
   for (const [pcm, group, role] of [
     ['PCM0003', 'demo-care', 'member'],
     ['PCM0004', 'demo-care', 'servant'],
+    ['PCM0009', 'demo-care', 'servant'],
+    ['PCM0010', 'demo-care', 'servant'],
     ['PCM0006', 'demo-care', 'member'],
     ['PCM0008', 'demo-care2', 'member'],
     ['PCM0003', 'demo-finance', 'member'],
@@ -59,6 +63,6 @@ await transaction(async (db) => {
     ['demo-PCM0006', 'demo-PCM0007'],
   );
 });
-console.log('Eight synthetic accounts ready. No real member information was imported.');
+console.log('Ten synthetic accounts ready. No real member information was imported.');
 const db = await database();
 await db.close();
