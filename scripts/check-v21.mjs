@@ -294,22 +294,24 @@ assert.equal((await call(admin, {
 })).status, 403);
 console.log('PASS HISKIDS submissions skip FCG servant verification');
 
-for (const habit of ['iEat', 'iDrink']) {
-  r = await call(member, { action: 'adoptLifeCard', habit });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-}
+// The member already selected iDrink. Use an initial commitment on a separate
+// account to exercise iEat without changing that member's locked selection.
+r = await call(outsider, { action: 'adoptLifeCard', habit: 'iEat' });
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const eatState = (await call(outsider)).body;
+const eat = eatState.commitments.find((item) => item.habit === 'iEat').id;
+r = await call(outsider, { action: 'log', habit: eat, date: today, data: { foodQuality: 'Healthy' } });
+assert.equal(r.status, 200, JSON.stringify(r.body));
+assert.equal((await call(outsider)).body.profile.stellar_fragments, eatState.profile.stellar_fragments + 1);
 s = (await call(member)).body;
-const eat = s.commitments.find((item) => item.habit === 'iEat').id;
 const drink = s.commitments.find((item) => item.habit === 'iDrink').id;
 const beforePhysical = s.profile.stellar_fragments;
-for (const [habit, data] of [[eat, { foodQuality: 'Healthy' }], [drink, { intakeMl: 250 }]]) {
-  r = await call(member, { action: 'log', habit, date: today, data });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-}
+r = await call(member, { action: 'log', habit: drink, date: today, data: { intakeMl: 250 } });
+assert.equal(r.status, 200, JSON.stringify(r.body));
 s = (await call(member)).body;
 const partialIntake = s.logs.find((item) => item.habit === drink);
 assert.equal(partialIntake.status, 'draft');
-assert.equal(s.profile.stellar_fragments, beforePhysical + 1);
+assert.equal(s.profile.stellar_fragments, beforePhysical);
 assert.equal((await call(member, { action: 'saveWaterGoal', habit: drink, target: 500 })).status, 200);
 r = await call(member, {
   action: 'log', habit: drink, date: today, version: partialIntake.version, data: { intakeMl: 500 },
@@ -317,7 +319,7 @@ r = await call(member, {
 assert.equal(r.status, 200, JSON.stringify(r.body));
 s = (await call(member)).body;
 assert.equal(s.logs.find((item) => item.habit === drink).status, 'confirmed');
-assert.equal(s.profile.stellar_fragments, beforePhysical + 2);
+assert.equal(s.profile.stellar_fragments, beforePhysical + 1);
 console.log('PASS flexible physical cards and immediate goal completion credit');
 
 assert.equal((await call(member, { action: 'question', date: today, question: 'Forbidden' })).status, 403);
