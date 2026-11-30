@@ -40,6 +40,7 @@ import {
   cardPeriod,
   localClock,
   submissionOpen,
+  memberSubmissionOpen,
   canDecideReview,
   READ_TYPES,
   scheduled,
@@ -482,7 +483,7 @@ export async function POST(req: Request) {
           [subject.id, habit, period],
         )
       )[0];
-      if (!submissionOpen(habit, period, new Date(), zone, frequency) && !grace)
+      if (!memberSubmissionOpen(habit, day, new Date(), zone, frequency) && !grace)
         fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
       if (subject.tag === 'StelliKids' && !childCard(habit) && builtInCard(habit))
         fail('This activity is not enabled for children in the pilot.');
@@ -603,7 +604,7 @@ export async function POST(req: Request) {
       );
       const savedStatus = await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
-        if (!grace && !submissionOpen(habit, period, new Date(), zone, frequency))
+        if (!grace && !memberSubmissionOpen(habit, day, new Date(), zone, frequency))
           fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
         if (grace) {
           const g = (

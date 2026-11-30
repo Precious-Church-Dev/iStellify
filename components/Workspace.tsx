@@ -16,6 +16,7 @@ import {
   canDecideReview,
   cardPeriod,
   lightScheduleDescription,
+  lightMemberUnlockActive,
   localClock,
 } from '@/lib/cards';
 import type { ReviewStage } from '@/lib/domain';
@@ -651,6 +652,9 @@ export default function Workspace() {
           {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
           {view === 'light' && (
             <>
+              {lightMemberUnlockActive(now) && (
+                <p className="panel">StelliLight submissions and corrections are open for November 30 through December 5, Taipei time.</p>
+              )}
               <div className="week-strip">
                 {Array.from({ length: 7 }, (_, i) => {
                   const d = new Date(weekStart(activeDate) + 'T12:00:00Z');

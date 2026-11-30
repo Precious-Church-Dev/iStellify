@@ -110,6 +110,24 @@ export const REVIEW_STAGE_LABELS: Record<ReviewStage, string> = {
   groupAuditor: 'Group Auditor',
   churchAuditor: 'Church Auditor',
 };
+const lightUnlockStart = '2026-11-30';
+const lightUnlockEnd = '2026-12-05';
+
+export function lightMemberUnlockActive(now: Date) {
+  const day = localClock(now, 'Asia/Taipei').day;
+  return day >= lightUnlockStart && day <= lightUnlockEnd;
+}
+
+export function hasTemporaryLightAccess(habit: string, day: string, now: Date, zone: string) {
+  return Boolean(LIGHT_SCHEDULE[habit]?.member) &&
+    day >= lightUnlockStart && day <= lightUnlockEnd && lightMemberUnlockActive(now) &&
+    day <= localClock(now, zone).day;
+}
+
+export function memberSubmissionOpen(habit: string, day: string, now: Date, zone: string, frequency?: string) {
+  return hasTemporaryLightAccess(habit, day, now, zone) ||
+    submissionOpen(habit, cardPeriod(habit, day, frequency), now, zone, frequency);
+}
 export function submissionOpen(
   habit: string,
   period: string,

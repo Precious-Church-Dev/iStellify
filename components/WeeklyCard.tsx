@@ -8,7 +8,8 @@ import {
   addDays,
   cardPeriod,
   fragments,
-  submissionOpen,
+  hasTemporaryLightAccess,
+  memberSubmissionOpen,
   scheduled,
 } from '@/lib/cards';
 import { weekStart } from '@/lib/domain';
@@ -130,7 +131,7 @@ export default function WeeklyCard({
     (!commitment ||
       day >= String(commitment.start_date).slice(0, 10) ||
       keyFor(day) === keyFor(state.today)) &&
-    (submissionOpen(habit, keyFor(day), clock, state.timezone, frequency) || Boolean(grace(day)));
+    (memberSubmissionOpen(habit, day, clock, state.timezone, frequency) || Boolean(grace(day)));
   const update = (day: string, k: string, v: any) => {
     setDrafts((d) => ({ ...d, [day]: { ...values(day), [k]: v } }));
     setSelected(day);
@@ -280,7 +281,8 @@ export default function WeeklyCard({
             <X />
           </button>
         </header>
-        <StelliLightSchedule habit={habit} zone={state.timezone} />
+        <StelliLightSchedule habit={habit} zone={state.timezone}
+          temporaryUnlock={hasTemporaryLightAccess(habit, selected, clock, state.timezone)} />
         <div className="card-controls">
           <button className="icon-button" aria-label="Previous week" onClick={() => shift(-1)}>
             <ChevronLeft />

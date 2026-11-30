@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   cardPeriod,
   submissionOpen,
+  hasTemporaryLightAccess,
+  memberSubmissionOpen,
   reviewOpen,
   reviewPhase,
   canDecideReview,
@@ -12,6 +14,27 @@ import {
   localClock,
   scheduled,
 } from '../lib/cards.ts';
+import { hashableHabits } from '../lib/domain.ts';
+
+test('the temporary StelliLight unlock is scoped to November 30–December 5 Taipei time', () => {
+  const zone = 'Asia/Manila';
+  const start = new Date('2026-11-30T00:00:00+08:00');
+  const last = new Date('2026-12-05T23:59:59+08:00');
+  const close = new Date('2026-12-06T00:00:00+08:00');
+  for (const habit of hashableHabits) {
+    assert.equal(hasTemporaryLightAccess(habit, '2026-11-30', start, zone), true, habit);
+    assert.equal(memberSubmissionOpen(habit, '2026-11-30', last, zone), true, habit);
+    assert.equal(hasTemporaryLightAccess(habit, '2026-12-05', close, zone), false, habit);
+  }
+  assert.equal(hasTemporaryLightAccess('iRead', '2026-11-30', new Date(+start - 1000), zone), false);
+  assert.equal(memberSubmissionOpen('iRead', '2026-11-29', last, zone), false);
+  assert.equal(hasTemporaryLightAccess('iSpeak', '2026-12-05', start, zone), false);
+  assert.equal(hasTemporaryLightAccess('iSpeak', '2026-11-30', start, 'America/New_York'), false);
+  assert.equal(memberSubmissionOpen('iPraise', '2026-12-05', close, zone), false);
+  assert.equal(memberSubmissionOpen('iRead', '2026-12-06', close, zone), true);
+  assert.equal(memberSubmissionOpen('custom', '2026-11-30', last, zone, 'daily'), false);
+  assert.equal(reviewOpen('iRate', '2026-11-29', start, zone), false);
+});
 test('daily logs close exactly at midnight in the saved timezone', () => {
   assert.equal(
     submissionOpen('iRead', '2026-11-25', new Date('2026-11-25T15:59:59Z'), 'Asia/Manila'),

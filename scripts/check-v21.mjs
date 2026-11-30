@@ -40,7 +40,8 @@ assert.ok(r.body.profile && r.body.resources && r.body.events && r.body.unlocks)
 console.log('PASS member state and additive schema');
 const previous = new Date(today + 'T12:00:00Z');
 previous.setUTCDate(previous.getUTCDate() - 1);
-const past = previous.toISOString().slice(0, 10);
+const yesterday = previous.toISOString().slice(0, 10);
+const past = yesterday >= '2026-11-30' && yesterday <= '2026-12-05' ? '2026-11-29' : yesterday;
 r = await call(member, {
   action: 'log',
   habit: 'iRead',

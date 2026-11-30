@@ -10,16 +10,19 @@ export default function StelliLightSchedule({
   habit,
   zone,
   automaticReview = false,
+  temporaryUnlock = false,
 }: {
   habit: string;
   zone: string;
   automaticReview?: boolean;
+  temporaryUnlock?: boolean;
 }) {
   const member = lightScheduleDescription(habit);
   if (!member) return null;
   const stages = Object.keys(automaticReview ? {} : LIGHT_SCHEDULE[habit]?.review ?? {}) as ReviewStage[];
   return (
     <div className="fine-print">
+      {temporaryUnlock && <p><strong>Member submissions and corrections are open through December 5, Taipei time.</strong></p>}
       <p>
         <strong>Member iAct</strong> · {member.window} · Lock {member.lock}
       </p>

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { X, Clock3, Check } from 'lucide-react';
-import { cardPeriod, submissionOpen } from '@/lib/cards';
+import { cardPeriod, hasTemporaryLightAccess, memberSubmissionOpen } from '@/lib/cards';
 import {
   cardIBlock,
   cardWasAbsent,
@@ -85,7 +85,7 @@ export default function HabitForm({
   }, []);
   const period = cardPeriod(habit, date);
   const editable =
-    submissionOpen(habit, period, clock, state.timezone) ||
+    memberSubmissionOpen(habit, date, clock, state.timezone) ||
     state.unlocks.some(
       (r: any) =>
         r.member_id === subject &&
@@ -202,6 +202,7 @@ export default function HabitForm({
           </button>
         </header>
         <StelliLightSchedule habit={habit} zone={state.timezone}
+          temporaryUnlock={hasTemporaryLightAccess(habit, date, clock, state.timezone)}
           automaticReview={SERVANT_VERIFIED_CARDS.includes(habit) && !state.scope.some(isFcgCareGroup)} />
         <IBlockPanel habit={habit} state={state} clock={clock} act={act} />
         <form onSubmit={submit}>

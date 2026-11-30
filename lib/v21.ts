@@ -1,7 +1,7 @@
 import { query, transaction } from './db.mjs';
 import { iBlockUnlockLabel } from './card-blocks';
 import { audit, HttpError, memberships, token } from './security';
-import { cardPeriod, localClock, submissionOpen, validTimezone, LIFE_CARDS } from './cards';
+import { cardPeriod, localClock, memberSubmissionOpen, submissionOpen, validTimezone, LIFE_CARDS } from './cards';
 import { guideLink, template } from './stelli-life';
 import { legacyLifeReset } from './stelli-life-service';
 import { iBlockWindowOpen } from './card-blocks';
@@ -358,7 +358,7 @@ export async function v21Action(
         )[0];
     if (!allHabits.includes(habit) && !c) deny('Habit not found.', 404);
     const period = cardPeriod(habit, day, c?.frequency);
-    if (submissionOpen(habit, period, new Date(), zone, c?.frequency))
+    if (memberSubmissionOpen(habit, day, new Date(), zone, c?.frequency))
       deny('This submission window is already open.');
     const active = await rows(
       "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND (status='pending' OR (status='approved' AND expires_at>now()))",
