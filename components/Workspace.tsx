@@ -1606,7 +1606,7 @@ export default function Workspace() {
             <StelliLightSchedule habit={reviewing.habit} zone={reviewing.timezone || s.timezone} />
             <EntryDetails log={reviewing} />
             {SERVANT_VERIFIED_CARDS.includes(reviewing.habit) && (
-              <p>{reviewing.servant_confirmations ?? 0} of {REQUIRED_SERVANT_REVIEWS} servant confirmations</p>
+              <p>{reviewing.servant_confirmations ?? 0} of {reviewing.servant_review_target ?? REQUIRED_SERVANT_REVIEWS} servant confirmations</p>
             )}
             {reviewing.data.attachmentId && (
               <a

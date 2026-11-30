@@ -1,5 +1,6 @@
 export const SERVANT_VERIFIED_CARDS = ['iRate', 'iSpeak', 'iNote', 'iPraise'];
 export const REQUIRED_SERVANT_REVIEWS = 3;
+export const REQUIRED_PEER_SERVANT_REVIEWS = 2;
 export const FLEXIBLE_PHYSICAL_CARDS = ['iEat', 'iDrink'];
 export const RESTRICTED_ATTACHMENT_CARDS = ['iRead', 'iPray', 'iPraise', 'iCare', 'iRate'];
 export const PRAISE_ATTENDANCE = ['Online', 'Onsite', 'ODOW', 'Absent'];
@@ -18,9 +19,9 @@ export function praiseDeadline(attendance: unknown) {
   return attendance === 'Onsite' || attendance === 'ODOW' ? '09:00' : '08:30';
 }
 
-export function servantReviewStatus(decisions: string[]) {
+export function servantReviewStatus(decisions: string[], required: number) {
   if (decisions.includes('flagged')) return 'flagged';
-  return decisions.filter((decision) => decision === 'confirmed').length >= REQUIRED_SERVANT_REVIEWS
+  return decisions.filter((decision) => decision === 'confirmed').length >= required
     ? 'confirmed'
     : 'pending';
 }

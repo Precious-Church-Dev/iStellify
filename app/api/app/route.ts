@@ -2,7 +2,16 @@ import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
 import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
 import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
-import { BSM_FIELDS, FLEXIBLE_PHYSICAL_CARDS, PRAISE_ABSENCE_REASONS, PRAISE_ATTENDANCE, SERVANT_VERIFIED_CARDS, servantReviewStatus } from '@/lib/prd223';
+import {
+  BSM_FIELDS,
+  FLEXIBLE_PHYSICAL_CARDS,
+  PRAISE_ABSENCE_REASONS,
+  PRAISE_ATTENDANCE,
+  REQUIRED_PEER_SERVANT_REVIEWS,
+  REQUIRED_SERVANT_REVIEWS,
+  SERVANT_VERIFIED_CARDS,
+  servantReviewStatus,
+} from '@/lib/prd223';
 import {
   acceptsAttachment,
   attachmentRequirement,
@@ -86,6 +95,13 @@ async function subjectFor(u: any, id: string) {
   if (!child.length) fail('This member is not linked to your account.', 403);
   return child[0];
 }
+// Entries submitted before this release have no stored target.
+const servantReviewTarget = `COALESCE(l.required_servant_reviews, CASE WHEN EXISTS (
+  SELECT 1 FROM memberships a JOIN groups g ON g.id=a.group_id
+  WHERE a.member_id=l.member_id AND a.group_id=ANY(l.group_ids)
+    AND g.kind='care' AND 'servant'=ANY(a.roles)
+) THEN ${REQUIRED_PEER_SERVANT_REVIEWS} ELSE ${REQUIRED_SERVANT_REVIEWS} END)`;
+
 export async function GET(req: Request) {
   try {
     const user = await requireUser(),
@@ -106,6 +122,7 @@ export async function GET(req: Request) {
     );
     const all = await run(
       `SELECT l.*,m.name,m.nickname,m.pcm,m.timezone,
+        ${servantReviewTarget} AS servant_review_target,
         (SELECT max(expires_at) FROM unlock_requests r WHERE r.member_id=l.member_id AND r.habit=l.habit AND r.period=l.period AND r.status='used' AND r.expires_at>now()) AS grace_expires_at,
         (SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url,
         (SELECT jsonb_object_agg(stage, decision) FROM (
@@ -591,6 +608,13 @@ export async function POST(req: Request) {
         const log = prior.rows[0];
         if (log && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
+        const requiredServantReviews = SERVANT_VERIFIED_CARDS.includes(habit)
+          ? groupsForHabit.some(
+              (group) => group.roles.includes('servant') && (!log || log.group_ids.includes(group.group_id)),
+            )
+            ? REQUIRED_PEER_SERVANT_REVIEWS
+            : REQUIRED_SERVANT_REVIEWS
+          : null;
         const fixed = fixedIBlock(habit, data.attendance);
         const absent = cardWasAbsent(habit, data);
         const hasTiming = b.cardVersion === 2 || data.completedOnTime !== undefined ||
@@ -675,7 +699,7 @@ export async function POST(req: Request) {
             [token(), id, log.version, JSON.stringify(log.data), log.status, u.id],
           );
           await db.query(
-            'UPDATE logs SET data=$1,status=$4,version=version+1,updated_at=now(),entered_by=$2 WHERE id=$3',
+            'UPDATE logs SET data=$1,status=$4,required_servant_reviews=$5,version=version+1,updated_at=now(),entered_by=$2 WHERE id=$3',
             [
               JSON.stringify(data),
               u.id,
@@ -685,11 +709,12 @@ export async function POST(req: Request) {
                 : DAILY.includes(habit) || !DAILY.concat(WEEKLY, MONTHLY).includes(habit)
                   ? 'confirmed'
                   : 'pending',
+              requiredServantReviews,
             ],
           );
         } else
           await db.query(
-            'INSERT INTO logs(id,member_id,entered_by,habit,period,data,group_ids,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+            'INSERT INTO logs(id,member_id,entered_by,habit,period,data,group_ids,status,required_servant_reviews) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
             [
               id,
               subject.id,
@@ -703,6 +728,7 @@ export async function POST(req: Request) {
                 : DAILY.includes(habit) || !DAILY.concat(WEEKLY, MONTHLY).includes(habit)
                   ? 'confirmed'
                   : 'pending',
+              requiredServantReviews,
             ],
           );
         if (draft && log && log.status !== 'draft') {
@@ -752,7 +778,10 @@ export async function POST(req: Request) {
       if (b.decision === 'flagged' && !String(b.reason || '').trim())
         fail('A flag needs a reason.');
       await transaction(async (db: any) => {
-        const r = await db.query('SELECT * FROM logs WHERE id=$1 FOR UPDATE', [b.id]);
+        const r = await db.query(
+          `SELECT l.*, ${servantReviewTarget} AS servant_review_target FROM logs l WHERE l.id=$1 FOR UPDATE OF l`,
+          [b.id],
+        );
         const log = r.rows[0];
         const stages = log ? reviewStages(u, scope, log) : [];
         if (!stages.length || (b.stage && !stages.includes(b.stage)))
@@ -820,7 +849,7 @@ export async function POST(req: Request) {
                  )
                ORDER BY r.reviewer_id,r.created_at DESC,r.id DESC`,
               [log.id, log.version, log.group_ids],
-            )).rows.map((vote: { decision: string }) => vote.decision))
+            )).rows.map((vote: { decision: string }) => vote.decision), log.servant_review_target)
           : stage === 'groupAuditor' && b.decision === 'confirmed'
             ? 'pending'
             : b.decision;

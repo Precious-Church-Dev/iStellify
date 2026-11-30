@@ -224,6 +224,7 @@ const review = (await call(servant, undefined, reviewDate)).body.review.find(
   (l) => l.habit === 'iRate' && l.member_id === 'demo-PCM0003',
 );
 assert.ok(review);
+assert.equal(review.servant_review_target, 3);
 r = await call(servant, {
   action: 'review',
   id: review.id,
@@ -240,6 +241,38 @@ for (const [reviewer, expected] of [[servant, 'pending'], [secondServant, 'pendi
   assert.equal((await call(member, undefined, reviewDate)).body.logs.find((l) => l.id === review.id).status, expected);
 }
 console.log('PASS grace submission requires three distinct servant confirmations');
+
+assert.equal((await call(servant, {
+  action: 'saveIBlock', habit: 'iRate', duration: 15, plannedTime: '07:00',
+})).status, 200);
+assert.equal((await call(admin, {
+  action: 'unlockPeriod', id: 'demo-PCM0004', habit: 'iRate', date: today,
+  reason: 'Verify a servant submission can be confirmed by the other two group servants.',
+})).status, 200);
+r = await call(servant, {
+  action: 'log', habit: 'iRate', date: today,
+  data: { rating: 3, duration: 15, completedOnTime: false },
+});
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const servantEntry = (await call(secondServant, undefined, reviewDate)).body.review.find(
+  (entry) => entry.habit === 'iRate' && entry.member_id === 'demo-PCM0004',
+);
+assert.ok(servantEntry);
+assert.equal(servantEntry.servant_review_target, 2);
+const servantVote = {
+  action: 'review', id: servantEntry.id, version: servantEntry.version, decision: 'confirmed',
+};
+assert.equal((await call(servant, servantVote)).status, 403);
+assert.equal((await call(member, servantVote)).status, 403);
+for (const [reviewer, expected] of [[secondServant, 'pending'], [thirdServant, 'confirmed']]) {
+  const vote = await call(reviewer, servantVote);
+  assert.equal(vote.status, 200, JSON.stringify(vote.body));
+  const current = (await call(servant, undefined, reviewDate)).body.logs.find(
+    (entry) => entry.id === servantEntry.id,
+  );
+  assert.equal(current.status, expected);
+}
+console.log('PASS servant submissions require two distinct peer confirmations and prohibit self-review');
 
 for (const habit of ['iEat', 'iDrink']) {
   r = await call(member, { action: 'adoptLifeCard', habit });

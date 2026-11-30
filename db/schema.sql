@@ -103,3 +103,4 @@ ALTER TABLE attachment_uploads ADD COLUMN IF NOT EXISTS upload_habit TEXT NOT NU
 ALTER TABLE members ADD COLUMN IF NOT EXISTS digital_inote BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE card_iblocks ADD COLUMN IF NOT EXISTS planned_day TEXT CHECK(planned_day IN ('Saturday','Sunday'));
 ALTER TABLE commitments ADD COLUMN IF NOT EXISTS water_target_ml INTEGER NOT NULL DEFAULT 2500 CHECK(water_target_ml BETWEEN 250 AND 20000);
+ALTER TABLE logs ADD COLUMN IF NOT EXISTS required_servant_reviews INTEGER CHECK(required_servant_reviews IN (2,3));

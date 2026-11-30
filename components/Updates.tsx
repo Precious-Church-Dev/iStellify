@@ -405,7 +405,7 @@ export function ReviewDashboard({
                     <strong>{l.nickname || l.name}</strong>
                     <small>
                       {l.pcm} · {new Date(l.created_at).toLocaleString()}
-                      {servantReview ? ` · ${l.servant_confirmations ?? 0}/${REQUIRED_SERVANT_REVIEWS} confirmations` : ''}
+                      {servantReview ? ` · ${l.servant_confirmations ?? 0}/${l.servant_review_target ?? REQUIRED_SERVANT_REVIEWS} confirmations` : ''}
                       {canDecideReview(l, stage, now) ? ' · Review available' : ''}
                     </small>
                   </div>
