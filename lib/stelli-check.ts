@@ -19,48 +19,50 @@ export function checkActivitySection(habit: string): ActivitySection | undefined
     (CHECK_ACTIVITIES[section] as readonly string[]).includes(habit));
 }
 
-const scopedVerifiers = ['servant', 'captain', 'auditor'];
-const hasScopedVerifier = (scope: Membership[]) =>
-  scope.some((group) => group.roles.some((role) => scopedVerifiers.includes(role)));
-export const churchAudit = (user: Person) => user.roles.includes('auditor');
-const churchView = (user: Person) =>
-  user.roles.some((role) => ['admin', 'pastor', 'auditor'].includes(role));
-const leadsFamily = (group: Membership) => group.kind === 'family' && group.roles.includes('leader');
+export type CheckGroup = Pick<Membership, 'group_id' | 'kind' | 'code' | 'name'>;
 
-export function checkSections(user: Person, scope: Membership[]): CheckSection[] {
-  if (churchView(user)) return ['care', 'share', 'family', 'tithes'];
-  const sections: CheckSection[] = hasScopedVerifier(scope) ? ['care', 'share', 'family']
-    : scope.some(leadsFamily) ? ['family'] : [];
-  if (scope.some((group) => group.kind === 'finance' && group.roles.includes('auditor')))
-    sections.push('tithes');
-  return sections;
+export function checkOversight(user: Person) {
+  return user.roles.some((role) => role === 'admin' || role === 'pastor');
+}
+export const churchAudit = (user: Person) => user.roles.includes('auditor');
+export const groupAuditor = (group: Membership) => group.kind === 'finance' && group.roles.includes('auditor');
+const servesGroup = (group: Membership) => group.kind === 'care' && group.roles.includes('servant');
+const captainsGroup = (group: Membership) => group.kind === 'share' && group.roles.includes('captain');
+const leadsFamily = (group: Membership) => group.kind === 'family' && group.roles.includes('leader');
+const assignedVerifier = (group: Membership) => servesGroup(group) || captainsGroup(group) || group.roles.includes('auditor');
+
+export function assignedCheckGroups(scope: Membership[], section: CheckSection) {
+  return scope.filter((group) => section === 'tithes' ? groupAuditor(group) :
+    assignedVerifier(group) || (section === 'family' && leadsFamily(group)));
 }
 
-export function checkWorkSections(user: Person, scope: Membership[]): CheckSection[] {
-  const sections: CheckSection[] = [];
-  if (churchAudit(user) || scope.some((group) => group.kind === 'finance' && group.roles.includes('auditor')))
-    sections.push('tithes');
-  if (scope.some((group) => group.roles.includes('captain'))) sections.push('share');
-  if (churchAudit(user) || hasScopedVerifier(scope)) sections.push('care', 'family');
-  else if (scope.some(leadsFamily)) sections.push('family');
-  return sections;
+export function checkSections(user: Person, scope: Membership[]): CheckSection[] {
+  return (['care', 'share', 'family', 'tithes'] as const)
+    .filter((section) => checkOversight(user) || assignedCheckGroups(scope, section).length > 0);
+}
+
+export function inActivityGroup(group: CheckGroup, section: ActivitySection, recorded: string[]) {
+  const recordingKind = section === 'share' ? 'share' : 'care';
+  return group.kind !== recordingKind || recorded.includes(group.group_id);
+}
+
+export function tithesStage(user: Person, scope: Membership[], group: string): 'group' | 'church' | null {
+  if (!scope.some((item) => groupAuditor(item) && item.group_id === group)) return null;
+  return churchAudit(user) ? 'church' : 'group';
 }
 
 export function activityCheckAccess(
   user: Person, scope: Membership[], member: string, groups: Membership[], section: ActivitySection,
-  elevatedShare: boolean,
+  group: CheckGroup, elevatedShare: boolean,
 ) {
-  const assigned = scope.filter((group) => groups.some((target) => target.group_id === group.group_id));
-  const view = churchView(user) || hasScopedVerifier(assigned) ||
-    (section === 'family' && assigned.some(leadsFamily));
-  const captain = assigned.some((group) => group.roles.includes('captain'));
-  const verify = user.id !== member && view && (section === 'share'
-    ? captain || (elevatedShare && (churchAudit(user) || assigned.some((group) => group.roles.includes('auditor'))))
-    : churchAudit(user) || hasScopedVerifier(assigned));
-  const target = section === 'care' ? (groups.some((group) => group.roles.includes('servant')) ? 2 : 3)
-    : section === 'share' ? (groups.some((group) => group.roles.includes('captain')) ? 1 : 2) : 1;
-  const families = groups.filter((group) => group.kind === 'family');
-  const family = (churchView(user) || hasScopedVerifier(assigned) ? families[0]
-    : families.find((group) => assigned.some((item) => item.group_id === group.group_id && leadsFamily(item))));
+  const membership = groups.find((item) => item.group_id === group.group_id);
+  const assignment = assignedCheckGroups(scope, section).find((item) => item.group_id === group.group_id);
+  const view = Boolean(membership && (assignment || checkOversight(user)));
+  const verify = Boolean(view && user.id !== member && assignment && (section === 'share'
+    ? captainsGroup(assignment) || (elevatedShare && assignment.roles.includes('auditor'))
+    : assignedVerifier(assignment)));
+  const target = section === 'care' ? (membership && servesGroup(membership) ? 2 : 3)
+    : section === 'share' ? (membership && captainsGroup(membership) ? 1 : 2) : 1;
+  const family = group.kind === 'family' ? membership : groups.find((item) => item.kind === 'family');
   return { view, verify, target, family };
 }

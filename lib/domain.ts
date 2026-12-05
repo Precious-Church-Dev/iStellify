@@ -80,8 +80,9 @@ export function reviewStages(
   const assigned = scope.filter((s) => log.group_ids.includes(s.group_id));
   if (log.habit === 'iTithes') {
     const stages: ReviewStage[] = [];
-    if (admin || assigned.some((s) => s.roles.includes('auditor'))) stages.push('groupAuditor');
-    if (admin || user.roles.includes('auditor')) stages.push('churchAuditor');
+    const assignedFinance = assigned.some((s) => s.kind === 'finance' && s.roles.includes('auditor'));
+    if (admin || (assignedFinance && !user.roles.includes('auditor'))) stages.push('groupAuditor');
+    if (admin || (assignedFinance && user.roles.includes('auditor'))) stages.push('churchAuditor');
     return stages;
   }
   if (SERVANT_VERIFIED_CARDS.includes(log.habit))
@@ -107,8 +108,7 @@ export function canFinance(
   return (
     user.id === log.member_id ||
     user.roles.includes('admin') ||
-    user.roles.includes('auditor') ||
-    scope.some((s) => s.roles.includes('auditor') && log.group_ids.includes(s.group_id))
+    scope.some((s) => s.kind === 'finance' && s.roles.includes('auditor') && log.group_ids.includes(s.group_id))
   );
 }
 export function isAdmin(u: Person) {

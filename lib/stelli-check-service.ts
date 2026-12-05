@@ -3,7 +3,10 @@ import { addDays } from './cards';
 import { query } from './db.mjs';
 import { type Membership, type Person } from './domain';
 import { audit, digest, HttpError } from './security';
-import { activityCheckAccess, CHECK_ACTIVITIES, churchAudit, type ActivitySection } from './stelli-check';
+import {
+  activityCheckAccess, assignedCheckGroups, checkOversight, CHECK_ACTIVITIES, inActivityGroup, tithesStage,
+  type ActivitySection, type CheckGroup, type CheckSection,
+} from './stelli-check';
 
 type Db = { query: typeof query };
 type CheckLog = {
@@ -13,12 +16,21 @@ type CheckLog = {
 };
 type CheckMember = { id: string; pcm: string; name: string; groups: Membership[] };
 
-export async function checkMemberships(db: Db, ids?: string[]) {
+export async function availableCheckGroups(db: Db, user: Person, scope: Membership[], section: CheckSection): Promise<CheckGroup[]> {
+  const groups = checkOversight(user)
+    ? (await db.query("SELECT id AS group_id,kind,code,name FROM groups WHERE NOT $1 OR kind='finance' ORDER BY name,code",
+      [section === 'tithes'])).rows as CheckGroup[]
+    : assignedCheckGroups(scope, section);
+  return groups.map(({ group_id, kind, code, name }) => ({ group_id, kind, code, name }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
+}
+
+export async function checkMemberships(db: Db, ids: string[], lock = false) {
   const result = await db.query(
     `SELECT s.member_id,s.group_id,s.roles,g.kind,g.code,g.name
      FROM memberships s JOIN groups g ON g.id=s.group_id
-     WHERE ($1::text[] IS NULL OR s.member_id=ANY($1::text[])) ORDER BY g.code`,
-    [ids ?? null],
+     WHERE s.member_id=ANY($1::text[]) ORDER BY g.code,s.member_id${lock ? ' FOR SHARE OF s' : ''}`,
+    [ids],
   );
   const grouped = new Map<string, Membership[]>();
   for (const { member_id, ...group } of result.rows) {
@@ -34,7 +46,7 @@ export async function shareAuditEnabled(db: Db) {
   return result.rows[0]?.value?.enabled === true;
 }
 
-async function checkLogs(db: Db, section: ActivitySection, period: string, members: string[]) {
+async function checkLogs(db: Db, section: ActivitySection, period: string, members: string[], group: CheckGroup) {
   if (!members.length) return [] as CheckLog[];
   const end = section === 'family' ? addDays(period, 6) : period;
   const result = await db.query(
@@ -44,28 +56,33 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
        AND member_id=ANY($4::text[]) AND status<>'draft' AND NOT removed ORDER BY period,id`,
     [CHECK_ACTIVITIES[section], period, end, members],
   );
-  return result.rows as CheckLog[];
+  return (result.rows as CheckLog[]).filter((log) => inActivityGroup(group, section, log.group_ids));
 }
 
 function itemKey(member: string, habit: string) { return member + ':' + habit; }
 
-export async function activitySnapshot(db: Db, user: Person, scope: Membership[], section: ActivitySection, period: string) {
-  const [roster, groups, elevatedShare] = await Promise.all([
-    db.query('SELECT id,pcm,name FROM members WHERE active ORDER BY name,pcm'),
-    checkMemberships(db),
+export async function activitySnapshot(
+  db: Db, user: Person, scope: Membership[], section: ActivitySection, period: string, group: CheckGroup,
+) {
+  const [roster, elevatedShare] = await Promise.all([
+    db.query(`SELECT m.id,m.pcm,m.name FROM members m JOIN memberships s ON s.member_id=m.id
+      WHERE s.group_id=$1 AND m.active ORDER BY m.name,m.pcm`, [group.group_id]),
     shareAuditEnabled(db),
   ]);
-  const members = (roster.rows as Omit<CheckMember, 'groups'>[]).map((person) => {
-    const memberships = groups.get(person.id) ?? [];
-    return { ...person, access: activityCheckAccess(user, scope, person.id, memberships, section, elevatedShare) };
-  }).filter((person) => person.access.view);
-  const ids = members.map((person) => person.id);
-  const [logs, votes] = await Promise.all([
-    checkLogs(db, section, period, ids),
-    db.query(`SELECT member_id,habit,count(*)::int AS total,bool_or(verifier_id=$3) AS voted
+  const people = roster.rows as Omit<CheckMember, 'groups'>[];
+  const ids = people.map((person) => person.id);
+  const [groups, logs, votes] = await Promise.all([
+    checkMemberships(db, ids),
+    checkLogs(db, section, period, ids, group),
+    db.query(`SELECT member_id,habit,count(*) FILTER (WHERE group_id=$5)::int AS total,
+      bool_or(verifier_id=$3 AND group_id IS NOT NULL) AS voted
       FROM stelli_check_votes WHERE period=$1 AND member_id=ANY($2::text[]) AND habit=ANY($4::text[])
-      GROUP BY member_id,habit`, [period, ids, user.id, CHECK_ACTIVITIES[section]]),
+        AND (group_id=$5 OR verifier_id=$3)
+      GROUP BY member_id,habit`, [period, ids, user.id, CHECK_ACTIVITIES[section], group.group_id]),
   ]);
+  const members = people.map((person) => ({
+    ...person, access: activityCheckAccess(user, scope, person.id, groups.get(person.id) ?? [], section, group, elevatedShare),
+  })).filter(({ access }) => access.view);
   const entriesByItem = new Map<string, CheckLog[]>();
   for (const log of logs) {
     const key = itemKey(log.member_id, log.habit);
@@ -93,25 +110,32 @@ export async function activitySnapshot(db: Db, user: Person, scope: Membership[]
 }
 
 export async function verifyActivity(
-  db: Db, user: Person, section: ActivitySection, period: string, member: string, habit: string,
+  db: Db, user: Person, section: ActivitySection, period: string, member: string, habit: string, groupId: string,
 ) {
+  const groups = await checkMemberships(db, [user.id, member], true);
+  const scope = groups.get(user.id) ?? [];
+  const group = assignedCheckGroups(scope, section).find((item) => item.group_id === groupId);
+  const memberGroups = groups.get(member) ?? [];
+  const access = group && activityCheckAccess(user, scope, member, memberGroups, section, group,
+    await shareAuditEnabled(db));
+  if (!group || !access?.verify) throw new HttpError(403, 'You cannot verify this activity for the selected group.');
   const result = await db.query('SELECT id FROM members WHERE id=$1 AND active FOR NO KEY UPDATE', [member]);
   if (!result.rows.length) throw new HttpError(404, 'This member is unavailable.');
-  const groups = await checkMemberships(db, [user.id, member]);
-  const access = activityCheckAccess(user, groups.get(user.id) ?? [], member, groups.get(member) ?? [],
-    section, await shareAuditEnabled(db));
-  if (!access.verify) throw new HttpError(403, 'You cannot verify this activity.');
-  const logs = await checkLogs(db, section, period, [member]);
-  if (!logs.some((log) => log.habit === habit)) throw new HttpError(409, 'There is no submission to verify.');
+  const logs = await checkLogs(db, section, period, [member], group);
+  if (!logs.some((log) => log.habit === habit)) throw new HttpError(409, 'There is no submission to verify in this group.');
   const votes = await db.query(
-    'SELECT verifier_id FROM stelli_check_votes WHERE member_id=$1 AND habit=$2 AND period=$3', [member, habit, period],
+    `SELECT verifier_id,group_id FROM stelli_check_votes WHERE member_id=$1 AND habit=$2 AND period=$3
+       AND (group_id=$4 OR verifier_id=$5)`, [member, habit, period, groupId, user.id],
   );
-  if (votes.rows.some((vote: { verifier_id: string }) => vote.verifier_id === user.id))
+  const typedVotes = votes.rows as { verifier_id: string; group_id: string | null }[];
+  if (typedVotes.some((vote) => vote.verifier_id === user.id && vote.group_id !== null))
     throw new HttpError(409, 'You already verified this item for the selected period.');
-  if (votes.rows.length >= access.target) throw new HttpError(409, 'This item is already verified.');
-  await db.query('INSERT INTO stelli_check_votes(member_id,habit,period,verifier_id) VALUES($1,$2,$3,$4)',
-    [member, habit, period, user.id]);
-  await audit(user.id, 'stelliCheck.verify', member, { habit, period }, db);
+  if (typedVotes.filter((vote) => vote.group_id === groupId).length >= access.target)
+    throw new HttpError(409, 'This item is already verified for the selected group.');
+  await db.query(`INSERT INTO stelli_check_votes(member_id,habit,period,verifier_id,group_id) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT(member_id,habit,period,verifier_id) DO UPDATE SET group_id=excluded.group_id
+    WHERE stelli_check_votes.group_id IS NULL`, [member, habit, period, user.id, groupId]);
+  await audit(user.id, 'stelliCheck.verify', member, { habit, period, group: groupId }, db);
 }
 
 const financialKeys = ['gift', 'offering', 'tithes', 'bob', 'net'] as const;
@@ -128,54 +152,37 @@ function summary(logs: CheckLog[]) {
   return { amounts, reconciled, count: logs.length };
 }
 
-export async function financeSnapshot(db: Db, user: Person, scope: Membership[], period: string) {
-  const churchWide = user.roles.some((role) => ['admin', 'pastor', 'auditor'].includes(role));
-  const groupAudits = scope.filter((group) => group.kind === 'finance' && group.roles.includes('auditor'))
-    .map((group) => group.group_id);
-  const [groups, declarations, approvals] = await Promise.all([
-    db.query("SELECT id,name FROM groups WHERE kind='finance' AND ($1 OR id=ANY($2::text[])) ORDER BY code",
-      [churchWide, groupAudits]),
+export async function financeSnapshot(db: Db, user: Person, scope: Membership[], period: string, group: CheckGroup) {
+  const [declarations, approvals] = await Promise.all([
     db.query(`SELECT id,version,status,group_ids,jsonb_build_object('amounts',data->'amounts') AS data
       FROM logs WHERE habit='iTithes' AND period=$1 AND status<>'draft' AND NOT removed
-        AND ($2 OR group_ids && $3::text[]) ORDER BY id`, [period, churchWide, groupAudits]),
-    db.query('SELECT stage,group_id,signature,verifier_id FROM stelli_check_tithe_votes WHERE period=$1', [period]),
+        AND $2=ANY(group_ids) ORDER BY id`, [period, group.group_id]),
+    db.query('SELECT stage,signature,verifier_id FROM stelli_check_tithe_votes WHERE period=$1 AND group_id=$2',
+      [period, group.group_id]),
   ]);
   const logs = declarations.rows as CheckLog[];
-  const signature = (entries: CheckLog[]) => digest(JSON.stringify(entries.map((log) =>
-    [log.id, log.version, log.status, [...log.group_ids].sort()])));
-  const collections = groups.rows.map(({ id, name }: { id: string; name: string }) =>
-    ({ id, name, entries: logs.filter((log) => log.group_ids.includes(id)) }));
-  if (churchWide) {
-    const unassigned = logs.filter((log) => !collections.some(({ id }: { id: string }) => log.group_ids.includes(id)));
-    if (unassigned.length) collections.push({ id: '', name: 'Unassigned finance group', entries: unassigned });
-  }
-  const rows = collections.map(({ id, name, entries }: { id: string; name: string; entries: CheckLog[] }) => {
-    const key = signature(entries);
-    const vote = approvals.rows.find((item: any) =>
-      item.stage === 'group' && item.group_id === id && item.signature === key);
-    return { id, name, ...summary(entries), signature: key, verified: Boolean(vote),
-      verifier: vote?.verifier_id, canVerify: Boolean(id && entries.length && !vote && groupAudits.includes(id)) };
-  });
-  const key = signature(logs);
-  const reviewed = approvals.rows.some((item: any) => item.stage === 'church' && item.signature === key);
-  const groupReady = rows.every((group: { id: string; count: number; verified: boolean }) =>
-    !group.id || !group.count || group.verified);
-  const consolidated = churchWide ? { ...summary(logs), signature: key, verified: reviewed, groupReady,
-    canVerify: churchAudit(user) && Boolean(logs.length) && !reviewed && groupReady &&
-      !rows.some((row: { verifier?: string }) => row.verifier === user.id) } : null;
-  return { rows, consolidated };
+  const signature = digest(JSON.stringify(logs.map((log) => [log.id, log.version, log.status, [...log.group_ids].sort()])));
+  const votes = approvals.rows as { stage: 'group' | 'church'; signature: string; verifier_id: string }[];
+  const groupVote = votes.find((vote) => vote.stage === 'group' && vote.signature === signature);
+  const churchVote = votes.find((vote) => vote.stage === 'church' && vote.signature === signature);
+  const stage = tithesStage(user, scope, group.group_id);
+  const canVerify = Boolean(logs.length && (stage === 'group' ? !groupVote :
+    stage === 'church' && groupVote && groupVote.verifier_id !== user.id && !churchVote));
+  return {
+    ...summary(logs), signature, stage, canVerify,
+    groupVerified: Boolean(groupVote), churchVerified: Boolean(churchVote),
+  };
 }
 
 export async function verifyFinance(
   db: Db, user: Person, period: string, stage: 'group' | 'church', group: string, signature: string,
 ) {
-  const scope = (await checkMemberships(db, [user.id])).get(user.id) ?? [];
-  if (stage === 'group'
-    ? !scope.some((item) => item.kind === 'finance' && item.group_id === group && item.roles.includes('auditor'))
-    : !churchAudit(user)) throw new HttpError(403, 'You cannot verify this financial summary.');
-  const snapshot = await financeSnapshot(db, user, scope, period);
-  const row = stage === 'church' ? snapshot.consolidated : snapshot.rows.find((item: { id: string }) => item.id === group);
-  if (!row?.canVerify || row.signature !== signature)
+  const scope = (await checkMemberships(db, [user.id], true)).get(user.id) ?? [];
+  const assignment = scope.find((item) => item.group_id === group);
+  if (!assignment || stage !== tithesStage(user, scope, group))
+    throw new HttpError(403, 'You cannot verify this financial summary.');
+  const row = await financeSnapshot(db, user, scope, period, assignment);
+  if (!row.canVerify || row.signature !== signature)
     throw new HttpError(409, 'The summary changed, was already verified, or is awaiting group verification.');
   const result = await db.query(
     `INSERT INTO stelli_check_tithe_votes(period,stage,group_id,signature,verifier_id)
@@ -183,5 +190,5 @@ export async function verifyFinance(
     [period, stage, group, signature, user.id],
   );
   if (!result.rows.length) throw new HttpError(409, 'This summary has already been verified.');
-  await audit(user.id, 'stelliCheck.tithes.verify', group || 'church', { period, stage }, db);
+  await audit(user.id, 'stelliCheck.tithes.verify', group, { period, stage }, db);
 }

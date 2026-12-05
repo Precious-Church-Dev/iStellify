@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '../lib/card-attachments.ts';
 import { cardChangeOpen, cardLogOpen, type CardUpdateGrant } from '../lib/card-update-policy.ts';
-import type { Membership, Person } from '../lib/domain.ts';
-import { activityCheckAccess, checkSections, checkWorkSections } from '../lib/stelli-check.ts';
+import { canFinance, reviewStages, type Membership, type Person } from '../lib/domain.ts';
+import { activityCheckAccess, checkSections, inActivityGroup, tithesStage } from '../lib/stelli-check.ts';
 
 const person = (id: string, roles: string[] = []): Person =>
   ({ id, roles, active: true, name: id, nickname: '', pcm: id, tag: 'iStellify' });
@@ -33,35 +33,45 @@ test('the attachment list reads historical singleton records and honors an expli
   assert.deepEqual(cardAttachmentIds({ attachmentIds: [], attachmentId: 'legacy' }), []);
 });
 
-test('a Family Leader can see only their family and cannot verify', () => {
+test('Family Leaders see only their assigned family and cannot verify', () => {
   const leader = person('leader');
   const family = group('family-1', 'family', 'leader');
+  const outsider = group('family-2', 'family', 'member');
   assert.deepEqual(checkSections(leader, [family]), ['family']);
-  const own = activityCheckAccess(leader, [family], 'child', [group('family-1', 'family')], 'family', false);
+  const own = activityCheckAccess(leader, [family], 'child', [family], 'family', family, false);
   assert.equal(own.view, true);
   assert.equal(own.verify, false);
-  assert.equal(activityCheckAccess(leader, [family], 'other', [group('family-2', 'family')], 'family', false).view, false);
-  assert.equal(activityCheckAccess(leader, [family], 'child', [family], 'care', false).view, false);
+  assert.equal(activityCheckAccess(leader, [family], 'other', [outsider], 'family', outsider, false).view, false);
+  assert.equal(activityCheckAccess(leader, [family], 'child', [family], 'care', family, false).view, false);
 });
 
-test('StelliCareCheck requires distinct peers and StelliShareCheck applies captain and audit rules', () => {
+test('only the selected group assignment can authorize activity verification', () => {
   const care = group('care-1', 'care', 'servant');
   const share = group('share-1', 'share', 'captain');
-  assert.equal(activityCheckAccess(person('m'), [care], 'm', [care], 'care', false).verify, false);
-  assert.equal(activityCheckAccess(person('peer'), [care], 'm', [care], 'care', false).target, 2);
-  assert.equal(activityCheckAccess(person('peer'), [care], 'm', [group('care-1', 'care')], 'care', false).target, 3);
-  assert.equal(activityCheckAccess(person('peer'), [share], 'm', [share], 'share', false).target, 1);
-  assert.equal(activityCheckAccess(person('peer'), [care], 'm', [care], 'share', false).verify, false);
-  assert.equal(activityCheckAccess(person('auditor', ['auditor']), [], 'm', [share], 'share', false).verify, false);
-  assert.equal(activityCheckAccess(person('auditor', ['auditor']), [], 'm', [share], 'share', true).verify, true);
-  assert.equal(activityCheckAccess(person('pastor', ['pastor']), [], 'm', [care], 'care', false).verify, false);
+  const other = group('care-2', 'care', 'member');
+  assert.equal(activityCheckAccess(person('m'), [care], 'm', [care], 'care', care, false).verify, false);
+  assert.equal(activityCheckAccess(person('peer'), [care], 'm', [care], 'care', care, false).target, 2);
+  assert.equal(activityCheckAccess(person('peer'), [care], 'm', [group('care-1', 'care')], 'care', care, false).target, 3);
+  assert.equal(activityCheckAccess(person('peer'), [share], 'm', [share], 'share', share, false).target, 1);
+  assert.equal(activityCheckAccess(person('peer'), [care], 'm', [care], 'share', care, false).verify, false);
+  assert.equal(activityCheckAccess(person('peer'), [care, other], 'm', [care, other], 'care', other, false).view, false);
+  assert.equal(activityCheckAccess(person('auditor', ['auditor']), [], 'm', [share], 'share', share, true).view, false);
+  assert.equal(activityCheckAccess(person('pastor', ['pastor']), [], 'm', [care], 'care', care, false).verify, false);
+  assert.equal(inActivityGroup(care, 'care', ['care-2']), false);
+  assert.equal(inActivityGroup(care, 'care', ['care-1']), true);
 });
 
-test('ministry shortcuts open the lead work for servants, captains, and auditors', () => {
-  assert.deepEqual(checkWorkSections(person('servant'), [group('care-1', 'care', 'servant')]), ['care', 'family']);
-  assert.deepEqual(checkWorkSections(person('captain'), [group('huddle-1', 'share', 'captain')]), ['share', 'care', 'family']);
-  assert.deepEqual(checkWorkSections(person('group auditor'), [group('finance-1', 'finance', 'auditor')]),
-    ['tithes', 'care', 'family']);
-  assert.equal(checkWorkSections(person('church auditor', ['auditor']), [])[0], 'tithes');
-  assert.deepEqual(checkWorkSections(person('member'), [group('care-1', 'care', 'member')]), []);
+test('an Auditor needs an explicit finance-group assignment at either stage', () => {
+  const finance = group('finance-1', 'finance', 'auditor');
+  const church = person('church-auditor', ['auditor']);
+  assert.equal(tithesStage(church, [], 'finance-1'), null);
+  assert.equal(tithesStage(church, [finance], 'finance-1'), 'church');
+  assert.equal(tithesStage(church, [finance], 'finance-2'), null);
+  assert.equal(tithesStage(person('local-auditor'), [finance], 'finance-1'), 'group');
+  assert.deepEqual(checkSections(church, []), []);
+  assert.deepEqual(checkSections(person('member'), [group('care-1', 'care', 'member')]), []);
+  const log = { member_id: 'member', habit: 'iTithes', group_ids: ['finance-2'] };
+  assert.equal(canFinance(church, [finance], log), false);
+  assert.deepEqual(reviewStages(church, [finance], log), []);
+  assert.deepEqual(reviewStages(church, [finance], { ...log, group_ids: ['finance-1'] }), ['churchAuditor']);
 });

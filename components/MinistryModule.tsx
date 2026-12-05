@@ -1,4 +1,5 @@
 'use client';
+import { CHECK_LABELS, type CheckSection } from '@/lib/stelli-check';
 import { useEffect, useState } from 'react';
 import {
   Check,
@@ -41,12 +42,14 @@ export default function MinistryModule({
   module,
   state,
   onReview,
+  checkSections,
   onCheck,
 }: {
   module: 'care' | 'share' | 'church';
   state: any;
   onReview: () => void;
-  onCheck?: () => void;
+  checkSections: CheckSection[];
+  onCheck: (section: CheckSection) => void;
 }) {
   const [data, setData] = useState<any>(null),
     [group, setGroup] = useState(''),
@@ -258,6 +261,15 @@ export default function MinistryModule({
           </label>
         )}
       </section>
+      {module === 'church' && checkSections.length > 0 && (
+        <details className="panel ministry-task-menu">
+          <summary>Ministry Tasks</summary>
+          <nav aria-label="Ministry tasks">
+            {checkSections.map((section) => <button key={section} type="button" className="button secondary"
+              onClick={() => onCheck(section)}>{CHECK_LABELS[section]}</button>)}
+          </nav>
+        </details>
+      )}
       {module !== 'church' && !data.selected ? (
         <section className="panel">
           <Users size={25} />
@@ -298,7 +310,6 @@ export default function MinistryModule({
                 {name}
               </button>
             ))}
-            {onCheck && <button type="button" onClick={onCheck}>StelliCheck</button>}
             {canPublish && (
               <button className={tab === 'task' ? 'active' : ''} onClick={() => setTab('task')}>
                 {label}Task

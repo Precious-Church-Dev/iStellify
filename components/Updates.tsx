@@ -300,7 +300,7 @@ export function ReviewDashboard({
   const admin = roles.includes('admin');
   const cards: { habit: string; stage: ReviewStage }[] = [];
   if (moduleId === 'finance') {
-    if (admin || scoped.some((g: any) => g.roles.includes('auditor')))
+    if (admin || (!state.churchAuditor && scoped.some((g: any) => g.roles.includes('auditor'))))
       cards.push({ habit: 'iTithes', stage: 'groupAuditor' });
     if (admin || state.churchAuditor)
       cards.push({ habit: 'iTithes', stage: 'churchAuditor' });

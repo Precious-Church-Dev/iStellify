@@ -68,7 +68,7 @@ System admins can open **StelliAd > Members** for an individual, or **StelliAd >
 
 Cards with upload sections can store up to ten files on each entry. Existing per-card file size and Drive settings apply to each file. Removed attachments leave the current entry and stay in its revision history.
 
-**Ministry Tasks** in the sidebar links ministers directly to their checks. StelliCare, StelliShare, and StelliTithes also link to their verification work for the relevant roles. **StelliChurch > StelliCheck** contains the three activity checks and the tithe summaries. Access follows assigned group roles. Family leaders can view their own family in StelliFamCheck. Members cannot verify their own rows. Group Auditors verify their own finance groups before an independent Church-Level Auditor verifies the church summary. An Admin can enable elevated audit roles for iShare in StelliShareCheck.
+Open **StelliChurch > Ministry Tasks** to find the checks for your roles. Each check shows one selected group. Family Leaders can view StelliFamCheck for their assigned families. Servants, Captains, and Auditors need an explicit role assignment in the group they review. Group Auditors verify their assigned finance groups before an independently assigned Church-Level Auditor audits the same group. Pastors and Admins can select groups for oversight. An Admin can enable elevated audit roles for iShare in StelliShareCheck.
 
 ## Implemented security and privacy behavior
 

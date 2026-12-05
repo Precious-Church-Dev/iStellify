@@ -175,9 +175,14 @@ CREATE INDEX IF NOT EXISTS stelli_check_votes_period ON stelli_check_votes(perio
 CREATE TABLE IF NOT EXISTS stelli_check_tithe_votes (
   period TEXT NOT NULL,
   stage TEXT NOT NULL CHECK(stage IN ('group','church')),
-  group_id TEXT NOT NULL CHECK((stage='church')=(group_id='')),
+  group_id TEXT NOT NULL,
   signature TEXT NOT NULL,
   verifier_id TEXT NOT NULL REFERENCES members(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY(period,stage,group_id,signature)
 );
+
+-- Earlier church-wide approvals remain in the audit history with an empty group.
+ALTER TABLE stelli_check_tithe_votes DROP CONSTRAINT IF EXISTS stelli_check_tithe_votes_check;
+ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS group_id TEXT REFERENCES groups(id);
+CREATE INDEX IF NOT EXISTS stelli_check_votes_group_period ON stelli_check_votes(group_id,period,habit);

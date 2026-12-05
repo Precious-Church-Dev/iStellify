@@ -349,4 +349,77 @@ assert.equal((await call(admin, {
 })).status, 200);
 assert.equal((await call(await login('PCM0003'))).body.digitalINote, true);
 console.log('PASS admin question publishing and member-specific digital iNote access');
-console.log('All PRD 2.1 synthetic integration checks passed.');
+
+async function check(cookie, section, group, period, action, expected = 200) {
+  const params = new URLSearchParams({ section, ...(group ? { group } : {}), ...(period ? { period } : {}) });
+  const response = await fetch(base + '/api/stelli-check?' + params, {
+    method: action ? 'POST' : 'GET',
+    headers: { Cookie: cookie, Origin: base, 'Content-Type': 'application/json' },
+    body: action ? JSON.stringify({ section, group, period, ...action }) : undefined,
+  });
+  const result = await response.json();
+  assert.equal(response.status, expected, JSON.stringify(result));
+  return result;
+}
+const weekDay = new Date(today + 'T12:00:00Z');
+weekDay.setUTCDate(weekDay.getUTCDate() - weekDay.getUTCDay() - 7);
+const scopedWeek = weekDay.toISOString().slice(0, 10);
+const alexId = 'demo-PCM0003';
+await cardUpdates('light', 'manual');
+for (const [habit, data] of [
+  ['iCare', { attendance: 'Yes', completedOnTime: true }],
+  ['iTithes', { gift: '1', offering: '2', tithes: '3', bob: '0', method: 'Cash' }],
+]) {
+  const response = await call(member, { action: 'log', habit, date: scopedWeek, data });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+}
+await cardUpdates('light', 'lock');
+
+const care = await check(secondServant, 'care', null, scopedWeek);
+assert.deepEqual(care.groups.map((item) => item.group_id), ['demo-care']);
+assert.ok(care.rows.some((row) => row.id === alexId && row.habit === 'iCare' && row.canVerify));
+assert.ok(!care.rows.some((row) => row.id === 'demo-PCM0008'));
+await check(secondServant, 'care', 'demo-care2', scopedWeek, null, 403);
+await check(secondServant, 'care', 'demo-care', scopedWeek, { member: 'demo-PCM0008', habit: 'iCare' }, 403);
+await check(secondServant, 'care', 'demo-care', scopedWeek, { member: alexId, habit: 'iCare' });
+const careAfter = await check(secondServant, 'care', 'demo-care', scopedWeek);
+assert.equal(careAfter.rows.find((row) => row.id === alexId && row.habit === 'iCare').progress, 1);
+
+const captainView = await check(servant, 'share', 'demo-share', today.slice(0, 7));
+assert.ok(captainView.rows.some((row) => row.id === alexId));
+assert.ok(!captainView.rows.some((row) => row.id === 'demo-PCM0008'));
+await check(servant, 'share', 'demo-care2', today.slice(0, 7), null, 403);
+const familyLeader = await login('PCM0006');
+const family = await check(familyLeader, 'family', null, scopedWeek);
+assert.deepEqual(family.groups.map((item) => item.group_id), ['demo-family']);
+assert.ok(family.rows.every((row) => row.familyId === 'demo-family' && !row.canVerify));
+await check(familyLeader, 'family', 'demo-care', scopedWeek, null, 403);
+await check(familyLeader, 'family', 'demo-family', scopedWeek, { member: 'demo-PCM0007', habit: 'iRead' }, 403);
+
+const financeAuditor = await login('PCM0005');
+const finance = await check(financeAuditor, 'tithes', null, scopedWeek);
+assert.deepEqual(finance.groups.map((item) => item.group_id), ['demo-finance']);
+assert.equal(finance.finance.amounts.net, 600);
+assert.equal(finance.finance.stage, 'group');
+await check(financeAuditor, 'tithes', 'demo-care2', scopedWeek, null, 403);
+await check(financeAuditor, 'tithes', 'demo-finance', scopedWeek, { stage: 'group', signature: finance.finance.signature });
+
+const churchAuditorId = 'demo-PCM0010';
+assert.equal((await call(admin, { action: 'memberAccess', id: churchAuditorId, roles: ['auditor'], active: true })).status, 200);
+const churchAuditor = await login('PCM0010');
+await check(churchAuditor, 'tithes', null, scopedWeek, null, 403);
+assert.equal((await call(admin, { action: 'membership', id: churchAuditorId, group: 'demo-finance', role: 'auditor' })).status, 200);
+const auditGroup = await check(churchAuditor, 'tithes', 'demo-finance', scopedWeek);
+assert.equal(auditGroup.finance.stage, 'church');
+assert.equal(auditGroup.finance.groupVerified, true);
+assert.equal(auditGroup.finance.canVerify, true);
+assert.ok(!('consolidated' in auditGroup));
+await check(churchAuditor, 'tithes', 'demo-care2', scopedWeek,
+  { stage: 'church', signature: auditGroup.finance.signature }, 403);
+await check(churchAuditor, 'tithes', 'demo-finance', scopedWeek,
+  { stage: 'church', signature: auditGroup.finance.signature });
+const audited = await check(churchAuditor, 'tithes', 'demo-finance', scopedWeek);
+assert.equal(audited.finance.churchVerified, true);
+console.log('PASS group-only StelliCheck access, group votes, scoped audit handoff and view-only Family Leaders');
+
+console.log('All synthetic integration checks passed.');

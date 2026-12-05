@@ -1,4 +1,4 @@
-import { activityCheckAccess, checkActivitySection } from '@/lib/stelli-check';
+import { activityCheckAccess, checkActivitySection, inActivityGroup } from '@/lib/stelli-check';
 import { checkMemberships } from '@/lib/stelli-check-service';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import {
@@ -182,7 +182,8 @@ export async function GET(req: Request) {
         const section = checkActivitySection(String(a.habit));
         if (!allowed && section) {
           const groups = (await checkMemberships({ query }, [a.owner_id])).get(a.owner_id) ?? [];
-          allowed = activityCheckAccess(u, scope, a.owner_id, groups, section, false).view;
+          allowed = groups.some((group) => inActivityGroup(group, section, a.group_ids) &&
+            activityCheckAccess(u, scope, a.owner_id, groups, section, group, false).view);
         }
       }
       if (!allowed) throw new HttpError(403, 'This attachment is private.');

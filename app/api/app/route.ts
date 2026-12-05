@@ -159,8 +159,8 @@ export async function GET(req: Request) {
         user.id,
         scope.map((s) => s.group_id),
         user.roles.some((r) => ['admin', 'pastor'].includes(r)),
-        user.roles.some((r) => ['admin', 'auditor'].includes(r)),
-        scope.filter((s) => s.roles.includes('auditor')).map((s) => s.group_id),
+        isAdmin(user),
+        scope.filter((s) => s.kind === 'finance' && s.roles.includes('auditor')).map((s) => s.group_id),
       ],
     );
     const entries = all.map((l) => ({

@@ -91,7 +91,7 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
       OR id=ANY($3::text[]) ORDER BY name`,
     [
       u.roles.some((r: string) => ['admin', 'pastor'].includes(r)),
-      u.roles.some((r: string) => ['admin', 'auditor'].includes(r)),
+      u.roles.includes('admin'),
       scope.filter((g) => g.roles.some((r: string) => ['servant', 'captain', 'auditor'].includes(r)))
         .map((g) => g.group_id),
     ],
@@ -103,7 +103,8 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     badges,
     peerCards,
     reviewGroups,
-    churchAuditor: u.roles.includes('auditor'),
+    churchAuditor: u.roles.includes('auditor') &&
+      scope.some((group) => group.kind === 'finance' && group.roles.includes('auditor')),
     today: clock.day,
     timezone: zone,
     serverNow: new Date().toISOString(),

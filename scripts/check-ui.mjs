@@ -77,6 +77,26 @@ try {
   assert.equal(await kidsPath.locator('.stellipath-countdowns, time').count(), 0);
   assert.equal(await kidsPage.locator('.greet-panel, .date-picker').count(), 0);
   await kidsPage.close();
+  const servantPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await servantPage.goto(base);
+  await servantPage.locator('input[name=pcm]').fill('PCM0009');
+  await servantPage.locator('input[name=password]').fill(process.env.DEMO_PASSWORD);
+  await servantPage.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await servantPage.getByRole('heading', { name: 'StelliStat', exact: true, level: 1 }).waitFor();
+  assert.equal(await servantPage.getByText('Ministry Tasks', { exact: true }).count(), 0);
+  await servantPage.getByRole('navigation', { name: 'Church modules' })
+    .getByRole('button', { name: 'StelliChurch', exact: true }).click();
+  const ministryTasks = servantPage.locator('summary').filter({ hasText: 'Ministry Tasks' });
+  await ministryTasks.waitFor();
+  const careTask = servantPage.getByRole('navigation', { name: 'Ministry tasks' })
+    .getByRole('button', { name: 'StelliCareCheck', exact: true });
+  assert.equal(await careTask.isVisible(), false);
+  await ministryTasks.click();
+  await careTask.click();
+  await servantPage.getByRole('heading', { name: 'StelliCareCheck', exact: true, level: 1 }).waitFor();
+  await servantPage.getByText('Sample Care Group', { exact: true }).waitFor();
+  assert.equal(await servantPage.getByText('Other Care Group', { exact: true }).count(), 0);
+  await servantPage.close();
   assert.deepEqual(errors, []);
   console.log(
     'PASS browser sign-in, role visibility, Coach resources, weekly matrix, mobile overflow and runtime errors',

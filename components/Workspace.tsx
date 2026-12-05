@@ -1,6 +1,6 @@
 'use client';
 import StelliCheck from './StelliCheck';
-import { CHECK_LABELS, checkSections, checkWorkSections, type CheckSection } from '@/lib/stelli-check';
+import { CHECK_LABELS, checkSections, type CheckSection } from '@/lib/stelli-check';
 import CardUnlockControls from './CardUnlockControls';
 import { cardChangeOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
@@ -366,7 +366,6 @@ export default function Workspace() {
     ).length;
   const moduleId = activeModule || landingModule(u.tag);
   const allowedChecks = checkSections(u, s.roleScope);
-  const workChecks = checkWorkSections(u, s.roleScope);
   const moduleInfo = MODULES.find((m) => m.id === moduleId)!;
   const reviewStage = (reviewing?.review_stages as ReviewStage[] | undefined)?.find(
     (stage) =>
@@ -506,17 +505,6 @@ export default function Workspace() {
       <aside className={'sidebar ' + (menu ? 'open' : '')}>
         <Brand />
         <div className="church-label">PRECIOUS CHURCH</div>
-        {workChecks.length > 0 && <div className="minister-task-nav">
-          <div className="nav-caption">MINISTRY TASKS</div>
-          <nav aria-label="Ministry tasks">
-            {workChecks.map((section) => <button type="button" key={section}
-              className={view === 'check' && checkSection === section ? 'active' : ''}
-              aria-current={view === 'check' && checkSection === section ? 'page' : undefined}
-              onClick={() => openCheck(section)}>
-              <ShieldCheck size={17} /><span>{CHECK_LABELS[section]}</span>
-            </button>)}
-          </nav>
-        </div>}
         <div className="nav-caption">CHURCH MODULES</div>
         <nav aria-label="Church modules">
           {navigation.map(([key, label, Icon]: any) => (
@@ -700,33 +688,18 @@ export default function Workspace() {
                 onWeeklyRate={() => openHabit('iRate')}
               />
             )}
-          {((view === 'ministry' && (moduleId === 'care' || moduleId === 'share')) || view === 'tithes') &&
-            workChecks.includes(view === 'tithes' ? 'tithes' : moduleId === 'care' ? 'care' : 'share') && (
-              <section className="panel minister-task-link">
-                <div>
-                  <h2>Verification work</h2>
-                  <p className="muted">{view === 'tithes' ? 'Review weekly giving summaries for your audit scope.'
-                    : moduleId === 'care' ? 'Verify weekly activity for members in your assigned scope.'
-                      : 'Verify monthly iShare submissions for your assigned members.'}</p>
-                </div>
-                <button type="button" className="button primary" onClick={() =>
-                  openCheck(view === 'tithes' ? 'tithes' : moduleId === 'care' ? 'care' : 'share')}>
-                  Open {CHECK_LABELS[view === 'tithes' ? 'tithes' : moduleId === 'care' ? 'care' : 'share']}
-                </button>
-              </section>
-            )}
           {['care', 'share', 'church'].includes(moduleId) && view === 'ministry' && (
             <MinistryModule
               module={moduleId as 'care' | 'share' | 'church'}
               state={s}
               onReview={() => go('review')}
-              onCheck={moduleId === 'church' && allowedChecks.length
-                ? () => openCheck(workChecks[0] ?? allowedChecks[0]) : undefined}
+              checkSections={moduleId === 'church' ? allowedChecks : []}
+              onCheck={openCheck}
             />
           )}
           {view === 'check' && allowedChecks.includes(checkSection) && (
             <StelliCheck sections={allowedChecks} section={checkSection} onSection={openCheck}
-              admin={u.roles.includes('admin')} />
+              onBack={() => openModule('church')} admin={u.roles.includes('admin')} />
           )}
           {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
           {view === 'light' && (
