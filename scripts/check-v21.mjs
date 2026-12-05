@@ -365,12 +365,13 @@ const weekDay = new Date(today + 'T12:00:00Z');
 weekDay.setUTCDate(weekDay.getUTCDate() - weekDay.getUTCDay() - 7);
 const scopedWeek = weekDay.toISOString().slice(0, 10);
 const alexId = 'demo-PCM0003';
+const scopedMember = await login('PCM0003');
 await cardUpdates('light', 'manual');
 for (const [habit, data] of [
   ['iCare', { attendance: 'Yes', completedOnTime: true }],
   ['iTithes', { gift: '1', offering: '2', tithes: '3', bob: '0', method: 'Cash' }],
 ]) {
-  const response = await call(member, { action: 'log', habit, date: scopedWeek, data });
+  const response = await call(scopedMember, { action: 'log', habit, date: scopedWeek, data });
   assert.equal(response.status, 200, JSON.stringify(response.body));
 }
 await cardUpdates('light', 'lock');
