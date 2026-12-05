@@ -222,8 +222,6 @@ export async function POST(req: Request) {
         413,
         `Maximum file size is ${uploadSizeLabel(policy.maxFileBytes)} for this card.`,
       );
-    if (card === 'iTithes' && !mime.startsWith('image/'))
-      throw new HttpError(400, 'Choose an image of the digital transaction.');
     if (
       !policy.folderId &&
       !(card === 'iNote' && mime.startsWith('image/') && legacyNotesDriveConfigured())

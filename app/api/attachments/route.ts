@@ -59,8 +59,6 @@ export async function POST(req: Request) {
       ])
     ).rows[0];
     if (!member) throw new HttpError(404, 'Member is unavailable.');
-    if (habit === 'iTithes' && !mime.startsWith('image/'))
-      throw new HttpError(400, 'Choose an image of the digital transaction.');
     let card = '';
     if (habit && builtInCard(habit)) {
       if (member.tag === 'StelliKids' && !childCard(habit))

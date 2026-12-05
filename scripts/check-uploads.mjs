@@ -170,6 +170,16 @@ assert.equal(
   (await call('/api/attachments/uploads', { ...start, habit: 'iSpeak' }, alex)).status,
   413,
 );
+const smallReceipt = new FormData();
+smallReceipt.set('habit', 'iTithes');
+smallReceipt.set('file', new Blob(['%PDF-1.7\nSynthetic receipt\n'], { type: 'application/pdf' }), 'receipt.pdf');
+const smallReceiptResponse = await fetch(base + '/api/attachments', {
+  method: 'POST',
+  headers: { Origin: base, Cookie: admin },
+  body: smallReceipt,
+});
+assert.equal(smallReceiptResponse.status, 200, await smallReceiptResponse.clone().text());
+assert.ok((await smallReceiptResponse.json()).id);
 assert.equal((await call('/api/app', { ...setting, card: 'iTithes' }, admin)).status, 200);
 const receipt = await call('/api/attachments/uploads',
   { ...start, habit: 'iTithes', name: 'synthetic.pdf', header: Buffer.from('%PDF-').toString('base64') },
