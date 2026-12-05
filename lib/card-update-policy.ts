@@ -1,5 +1,5 @@
 import { iBlockWindowOpen } from './card-blocks.ts';
-import { localClock, memberSubmissionOpen } from './cards.ts';
+import { cardPeriod, localClock, memberSubmissionOpen } from './cards.ts';
 
 export const CARD_TYPES = ['light', 'life'] as const;
 export type CardType = typeof CARD_TYPES[number];
@@ -8,21 +8,55 @@ export type CardUpdateGrant = {
   card_type: CardType;
   expires_at: string | null;
   until_submission: boolean;
+  record_access?: 'current' | 'range' | null;
+  history_from?: string | null;
+  history_through?: string | null;
 };
 
+export function activeCardGrant(grants: CardUpdateGrant[] | undefined, type: CardType, now: Date) {
+  return grants?.find((grant) => grant.card_type === type &&
+    (!grant.expires_at || Date.parse(grant.expires_at) > now.getTime()));
+}
+
 export function cardUpdateOpen(grants: CardUpdateGrant[] | undefined, type: CardType, now: Date) {
-  return Boolean(grants?.some((grant) => grant.card_type === type &&
-    (!grant.expires_at || Date.parse(grant.expires_at) > now.getTime())));
+  return Boolean(activeCardGrant(grants, type, now));
 }
 
 export function cardChangeOpen(grants: CardUpdateGrant[] | undefined, type: CardType, now: Date, zone: string) {
   return iBlockWindowOpen(now, zone) || cardUpdateOpen(grants, type, now);
 }
 
+export function activityRecordGrantOpen(
+  grants: CardUpdateGrant[] | undefined, type: CardType, day: string, today: string, currentPeriod: boolean, now: Date,
+) {
+  const grant = activeCardGrant(grants, type, now);
+  if (!grant || day > today) return false;
+  if (currentPeriod || grant.record_access == null) return true;
+  return grant.record_access === 'range' && Boolean(grant.history_from && grant.history_through &&
+    day >= grant.history_from && day <= grant.history_through);
+}
+
+export function activityRecordChangeOpen(
+  grants: CardUpdateGrant[] | undefined, type: CardType, day: string, today: string, currentPeriod: boolean,
+  now: Date, zone: string,
+) {
+  return day <= today && ((currentPeriod && iBlockWindowOpen(now, zone)) ||
+    activityRecordGrantOpen(grants, type, day, today, currentPeriod, now));
+}
+
+export function cardEntryChangeOpen(
+  grants: CardUpdateGrant[] | undefined, type: CardType, habit: string, day: string, now: Date,
+  zone: string, frequency?: string,
+) {
+  const today = localClock(now, zone).day;
+  const currentPeriod = cardPeriod(habit, day, frequency) === cardPeriod(habit, today, frequency);
+  return activityRecordChangeOpen(grants, type, day, today, currentPeriod, now, zone);
+}
+
 export function cardLogOpen(
   grants: CardUpdateGrant[] | undefined, type: CardType, habit: string, day: string, now: Date,
   zone: string, finalized: boolean, frequency?: string,
 ) {
-  return day <= localClock(now, zone).day && (cardChangeOpen(grants, type, now, zone) ||
-    (!finalized && memberSubmissionOpen(habit, day, now, zone, frequency)));
+  return cardEntryChangeOpen(grants, type, habit, day, now, zone, frequency) ||
+    (day <= localClock(now, zone).day && !finalized && memberSubmissionOpen(habit, day, now, zone, frequency));
 }

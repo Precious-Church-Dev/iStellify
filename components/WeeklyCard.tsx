@@ -1,5 +1,5 @@
 'use client';
-import { cardChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
+import { cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import StelliLightSchedule from './StelliLightSchedule';
 import { useEffect, useState } from 'react';
@@ -479,7 +479,7 @@ export default function WeeklyCard({
               }
             />}
             {existing(selected) && <button type="button" className="text-button"
-              disabled={busy || uploading || !cardChangeOpen(state.cardGrants, commitment ? 'life' : 'light', clock, state.timezone)}
+              disabled={busy || uploading || !cardEntryChangeOpen(state.cardGrants, commitment ? 'life' : 'light', habit, selected, clock, state.timezone, frequency)}
               onClick={async () => {
                 if (!window.confirm('Remove this card entry?')) return;
                 setBusy(true);

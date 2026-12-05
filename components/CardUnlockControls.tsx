@@ -1,7 +1,8 @@
 'use client';
 
+import { churchDate } from '@/lib/domain';
 import { useState, type FormEvent } from 'react';
-import { cardUpdateOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
+import { activeCardGrant, type CardUpdateGrant } from '@/lib/card-update-policy';
 
 type Group = { id: string; code: string; name: string };
 export default function CardUnlockControls({ member, groups, grants, act }: {
@@ -9,6 +10,8 @@ export default function CardUnlockControls({ member, groups, grants, act }: {
   act: (data: Record<string, unknown>) => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [includeHistory, setIncludeHistory] = useState(false);
+  const today = churchDate();
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState(false);
   const ownGrants = grants.filter((grant) => grant.member_id === member?.id);
@@ -24,7 +27,11 @@ export default function CardUnlockControls({ member, groups, grants, act }: {
       const types = form.getAll('types');
       if (!types.length) throw Error('Select at least one card type.');
       await act({ action: 'cardUpdates', targetKind: member ? 'member' : 'group',
-        target: member?.id || form.get('group'), types, mode });
+        target: member?.id || form.get('group'), types, mode,
+        ...(mode !== 'lock' && includeHistory ? { history: {
+          from: form.get('historyFrom'), through: form.get('historyThrough'),
+        } } : {}),
+      });
     } catch (failure) {
       setFeedback((failure as Error).message);
       setError(true);
@@ -44,13 +51,26 @@ export default function CardUnlockControls({ member, groups, grants, act }: {
       </label>}
       <fieldset>
         <legend>Card types</legend>
-        {([['light', 'StelliLight'], ['life', 'StelliLife']] as const).map(([type, label]) => (
-          <label className="check-card" key={type}>
+        {([['light', 'StelliLight'], ['life', 'StelliLife']] as const).map(([type, label]) => {
+          const grant = activeCardGrant(ownGrants, type, new Date());
+          return <label className="check-card" key={type}>
             <input type="checkbox" name="types" value={type} />{label}
-            {member && (cardUpdateOpen(ownGrants, type, new Date()) ? ' · Unlocked' : ' · Standard schedule')}
-          </label>
-        ))}
+            {member && (grant ? ' · Unlocked' : ' · Standard schedule')}
+            {grant?.history_from && grant.history_through && (
+              <small>Past records {grant.history_from} through {grant.history_through}</small>
+            )}
+          </label>;
+        })}
       </fieldset>
+      <label className="check-card">
+        <input type="checkbox" checked={includeHistory} onChange={(event) => setIncludeHistory(event.target.checked)} />
+        Also allow updates to past activity records
+      </label>
+      {includeHistory && <fieldset>
+        <legend>Past activity dates</legend>
+        <label>From <input type="date" name="historyFrom" max={today} required /></label>
+        <label>Through <input type="date" name="historyThrough" max={today} required /></label>
+      </fieldset>}
       <label>Unlock ends
         <select name="expiry" defaultValue="manual">
           <option value="manual">When manually locked</option>
@@ -60,7 +80,7 @@ export default function CardUnlockControls({ member, groups, grants, act }: {
       </label>
       <div className="inline-actions">
         <button className="button primary" value="unlock" disabled={busy}>Unlock selected types</button>
-        <button className="button secondary" value="lock" disabled={busy}>Lock selected types</button>
+        <button className="button secondary" value="lock" formNoValidate disabled={busy}>Lock selected types</button>
       </div>
       {feedback && <p className={error ? 'error' : undefined} role="status">{feedback}</p>}
     </form>

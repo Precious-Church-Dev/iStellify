@@ -1,5 +1,5 @@
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
-import { cardChangeOpen, cardLogOpen, cardUpdateOpen } from '@/lib/card-update-policy';
+import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
@@ -228,7 +228,7 @@ export async function GET(req: Request) {
             'SELECT id,pcm,name,nickname,tag,email,roles,active,spiritual_state,digital_inote,password_hash IS NOT NULL AS activated FROM members ORDER BY pcm',
           ),
           groups: await run('SELECT * FROM groups ORDER BY kind,code'),
-          cardGrants: await run('SELECT member_id,card_type,expires_at,until_submission FROM card_update_grants WHERE expires_at IS NULL OR expires_at>clock_timestamp()'),
+          cardGrants: await run('SELECT member_id,card_type,expires_at,until_submission,record_access,history_from::text,history_through::text FROM card_update_grants WHERE expires_at IS NULL OR expires_at>clock_timestamp()'),
           memberships: await run('SELECT * FROM memberships'),
           guardians: await run('SELECT guardian_id,child_id,consent_at FROM guardian_links'),
           audit: await run(
@@ -777,7 +777,9 @@ export async function POST(req: Request) {
           await syncFragmentTotal(db, subject.id);
         }
         if (!draft) {
-          if (cardUpdateOpen(grants, type, now)) await consumeCardGrant(db, subject.id, type);
+          const currentPeriod = period === cardPeriod(habit, localToday, frequency);
+          if (activityRecordGrantOpen(grants, type, day, localToday, currentPeriod, now))
+            await consumeCardGrant(db, subject.id, type);
           const points = submissionStars(habit, data);
           await db.query(
             'INSERT INTO fragment_credits(log_id,member_id,points) VALUES($1,$2,$3) ON CONFLICT(log_id) DO UPDATE SET points=excluded.points',
@@ -825,8 +827,9 @@ export async function POST(req: Request) {
           [habit, subject.id],
         )).rows[0];
         if (!builtInCard(habit) && !commitment) fail('This card is unavailable.', 404);
-        if (!cardChangeOpen(await activeCardGrants(subject.id, db), commitment ? 'life' : 'light', new Date(), zone))
-          fail('Card changes are open on Sundays from 1:00 to 3:00 PM.', 403);
+        if (!cardEntryChangeOpen(await activeCardGrants(subject.id, db), commitment ? 'life' : 'light',
+          habit, day, new Date(), zone, commitment?.frequency))
+          fail('This card entry is locked for the selected date.', 403);
         const period = cardPeriod(habit, day, commitment?.frequency);
         const log = (await db.query(
           'SELECT * FROM logs WHERE member_id=$1 AND habit=$2 AND period=$3 AND NOT removed FOR UPDATE',

@@ -1,5 +1,5 @@
 'use client';
-import { cardChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
+import { cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import { useEffect, useState } from 'react';
 import { X, Clock3, Check } from 'lucide-react';
@@ -698,7 +698,7 @@ export default function HabitForm({
             {state.timezone}
           </p>
           {existing && <button type="button" className="text-button" disabled={busy || uploading ||
-            !cardChangeOpen(state.cardGrants, 'light', clock, state.timezone)} onClick={async () => {
+            !cardEntryChangeOpen(state.cardGrants, 'light', habit, date, clock, state.timezone)} onClick={async () => {
               if (!window.confirm('Remove this card entry?')) return;
               setBusy(true);
               try {

@@ -186,3 +186,8 @@ CREATE TABLE IF NOT EXISTS stelli_check_tithe_votes (
 ALTER TABLE stelli_check_tithe_votes DROP CONSTRAINT IF EXISTS stelli_check_tithe_votes_check;
 ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS group_id TEXT REFERENCES groups(id);
 CREATE INDEX IF NOT EXISTS stelli_check_votes_group_period ON stelli_check_votes(group_id,period,habit);
+
+-- Keep existing unlocks valid while requiring date selection for new historical grants.
+ALTER TABLE card_update_grants ADD COLUMN IF NOT EXISTS record_access TEXT CHECK(record_access IN ('current','range'));
+ALTER TABLE card_update_grants ADD COLUMN IF NOT EXISTS history_from DATE;
+ALTER TABLE card_update_grants ADD COLUMN IF NOT EXISTS history_through DATE;

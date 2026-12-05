@@ -1,6 +1,6 @@
 'use client';
 
-import { cardChangeOpen, cardLogOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
+import { cardChangeOpen, cardEntryChangeOpen, cardLogOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
 import { useState } from 'react';
 import { X } from 'lucide-react';
 
@@ -98,7 +98,8 @@ export default function PhysicalCard({
             {open && <button className="button primary" disabled={busy}>Save nutrition log</button>}
           </form>
         )}
-        {existing && <button type="button" className="text-button" disabled={busy || !canChange}
+        {existing && <button type="button" className="text-button" disabled={busy ||
+          !cardEntryChangeOpen(grants, 'life', commitment.id, day, now, zone, 'daily')}
           onClick={() => {
             if (window.confirm('Remove this card entry?'))
               void save({ action: 'removeCardEntry', date: day, version: existing.version });

@@ -36,9 +36,9 @@ const admin = await login('PCM0001'),
 let r = await call(member);
 assert.equal(r.status, 200, JSON.stringify(r.body));
 const today = r.body.today;
-async function cardUpdates(type, mode, memberId = 'demo-PCM0003') {
+async function cardUpdates(type, mode, memberId = 'demo-PCM0003', history) {
   const response = await call(admin, { action: 'cardUpdates', targetKind: 'member',
-    target: memberId, types: [type], mode });
+    target: memberId, types: [type], mode, history });
   assert.equal(response.status, 200, JSON.stringify(response.body));
 }
 assert.ok(r.body.profile && r.body.resources && r.body.events && r.body.unlocks);
@@ -366,7 +366,24 @@ weekDay.setUTCDate(weekDay.getUTCDate() - weekDay.getUTCDay() - 7);
 const scopedWeek = weekDay.toISOString().slice(0, 10);
 const alexId = 'demo-PCM0003';
 const scopedMember = await login('PCM0003');
+const fromDay = new Date(scopedWeek + 'T12:00:00Z');
+fromDay.setUTCDate(fromDay.getUTCDate() - 21);
+const historyFrom = fromDay.toISOString().slice(0, 10);
+fromDay.setUTCDate(fromDay.getUTCDate() - 1);
+const outOfRange = fromDay.toISOString().slice(0, 10);
+const prayer = { action: 'log', habit: 'iPray', data: { morning: true, duration: 10 } };
 await cardUpdates('light', 'manual');
+assert.equal((await call(scopedMember, { ...prayer, date: historyFrom })).status, 403);
+await cardUpdates('light', 'manual', alexId, { from: historyFrom, through: scopedWeek });
+assert.equal((await call(scopedMember, { ...prayer, date: outOfRange })).status, 403);
+assert.equal((await call(scopedMember, { ...prayer, date: historyFrom })).status, 200);
+const savedPrayer = (await call(scopedMember, undefined, historyFrom)).body.logs.find(
+  (entry) => entry.habit === 'iPray' && entry.period === historyFrom,
+);
+assert.ok(savedPrayer);
+const editedPrayer = { ...prayer, date: historyFrom, version: savedPrayer.version, data: { morning: true, duration: 20 } };
+assert.equal((await call(scopedMember, editedPrayer)).status, 200);
+console.log('PASS Admin can reopen an explicit weeks-long range of daily records');
 for (const [habit, data] of [
   ['iCare', { attendance: 'Yes', completedOnTime: true }],
   ['iTithes', { gift: '1', offering: '2', tithes: '3', bob: '0', method: 'Cash' }],
@@ -375,6 +392,10 @@ for (const [habit, data] of [
   assert.equal(response.status, 200, JSON.stringify(response.body));
 }
 await cardUpdates('light', 'lock');
+const reopenedPrayer = (await call(scopedMember, undefined, historyFrom)).body.logs.find(
+  (entry) => entry.habit === 'iPray' && entry.period === historyFrom,
+);
+assert.equal((await call(scopedMember, { ...editedPrayer, version: reopenedPrayer.version })).status, 403);
 
 const care = await check(secondServant, 'care', null, scopedWeek);
 assert.deepEqual(care.groups.map((item) => item.group_id), ['demo-care']);

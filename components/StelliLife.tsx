@@ -1,5 +1,5 @@
 'use client';
-import { cardChangeOpen, cardUpdateOpen } from '@/lib/card-update-policy';
+import { activityRecordChangeOpen, cardChangeOpen, cardUpdateOpen } from '@/lib/card-update-policy';
 import { useState } from 'react';
 import { BookOpen, ChevronDown, Plus } from 'lucide-react';
 import { addDays, localClock } from '@/lib/cards';
@@ -77,11 +77,14 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
   const selectedEntry = selected && logging ? selected.logs.find((entry) => entry.period === logging.period) : undefined;
   const selectedConfig = selected && logging ? entryConfig(selected, selectedEntry, logging.day) : undefined;
   function canLog(card: ManagedCard, day: string, config: LifeConfig, entry?: LifeEntry) {
+    const recordToday = localClock(now, config.zone).day;
+    const currentPeriod = lifePeriod(config.cadence, day) === lifePeriod(config.cadence, recordToday);
+    const canChangeRecord = activityRecordChangeOpen(state.cardGrants, 'life', day, recordToday, currentPeriod, now, zone);
     return !card.archived && day <= today && day >= card.start && (!card.ends || day <= card.ends || Boolean(entry)) &&
       !card.pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end)) &&
       (lifeScheduled(config, day) || trackerFor(card.life_type) === 'intake' ||
         card.life_type === 'iNap') &&
-      (unlocked || (entry?.status === 'confirmed' ? canEdit : lifeOpen(config, day, now, {
+      (canChangeRecord || (entry?.status !== 'confirmed' && lifeOpen(config, day, now, {
         dailyDays: life.policy?.dailyDays,
         periodMinutes: entry ? life.policy?.periodMinutes : 0,
       })));

@@ -64,7 +64,7 @@ With the seeded local server running and `DEMO_PASSWORD` set, `node scripts/chec
 
 ## Card updates and StelliCheck
 
-System admins can open **StelliAd > Members** for an individual, or **StelliAd > Exceptions** for a group, and choose which card types to unlock. Grants end when manually locked, after 24 hours, or after the member's next finalized submission for that card type. Member views check for grant changes every four seconds while open. New activity submissions follow their normal reporting windows. Changes to saved entries and card configurations are available Sundays from 1:00 to 3:00 PM in the member's time zone or through an applicable exception.
+System admins can open **StelliAd > Members** for an individual, or **StelliAd > Exceptions** for a group, and choose which card types to unlock. Grants end when manually locked, after 24 hours, or after the member's next finalized submission for that card type. Choose **Also allow updates to past activity records** and enter the first and last dates to let the member enter or correct activity during that range. Member views check for grant changes every four seconds while open. New activity submissions follow their normal reporting windows. Changes to saved entries and card configurations are available Sundays from 1:00 to 3:00 PM in the member's time zone or through an applicable exception.
 
 Cards with upload sections can store up to ten files on each entry. Existing per-card file size and Drive settings apply to each file. Removed attachments leave the current entry and stay in its revision history.
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '../lib/card-attachments.ts';
-import { cardChangeOpen, cardLogOpen, type CardUpdateGrant } from '../lib/card-update-policy.ts';
+import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardLogOpen, type CardUpdateGrant } from '../lib/card-update-policy.ts';
 import { canFinance, reviewStages, type Membership, type Person } from '../lib/domain.ts';
 import { activityCheckAccess, checkSections, inActivityGroup, tithesStage } from '../lib/stelli-check.ts';
 
@@ -74,4 +74,29 @@ test('an Auditor needs an explicit finance-group assignment at either stage', ()
   assert.equal(canFinance(church, [finance], log), false);
   assert.deepEqual(reviewStages(church, [finance], log), []);
   assert.deepEqual(reviewStages(church, [finance], { ...log, group_ids: ['finance-1'] }), ['churchAuditor']);
+});
+
+test('historical daily record access is inclusive, date-scoped and independent of configuration access', () => {
+  const zone = 'Asia/Manila';
+  const weekday = new Date('2027-01-20T02:00:00Z');
+  const current: CardUpdateGrant = {
+    member_id: 'm', card_type: 'light', expires_at: null, until_submission: false, record_access: 'current',
+  };
+  const range: CardUpdateGrant = {
+    ...current, record_access: 'range', history_from: '2026-12-12', history_through: '2027-01-02',
+  };
+  assert.equal(cardChangeOpen([current], 'light', weekday, zone), true);
+  assert.equal(cardLogOpen([current], 'light', 'iRead', '2027-01-02', weekday, zone, true), false);
+  assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-12', weekday, zone, true), true);
+  assert.equal(cardEntryChangeOpen([range], 'light', 'iRead', '2027-01-02', weekday, zone), true);
+  assert.equal(cardEntryChangeOpen([range], 'light', 'iRead', '2027-01-03', weekday, zone), false);
+  assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-11', weekday, zone, false), false);
+  assert.equal(cardLogOpen([range], 'light', 'iRead', '2027-01-21', weekday, zone, false), false);
+  assert.equal(cardEntryChangeOpen([current], 'light', 'iShare', '2027-01-01', weekday, zone), true);
+  assert.equal(cardEntryChangeOpen([{ ...current, record_access: null }], 'light', 'iRead', '2026-12-01', weekday, zone), true);
+  const expired = { ...range, expires_at: weekday.toISOString() };
+  assert.equal(activityRecordGrantOpen([expired], 'light', '2027-01-02', '2027-01-20', false, weekday), false);
+  const sunday = new Date('2027-01-17T06:00:00Z');
+  assert.equal(cardEntryChangeOpen([], 'light', 'iRead', '2027-01-16', sunday, zone), false);
+  assert.equal(cardEntryChangeOpen([], 'light', 'iRead', '2027-01-17', sunday, zone), true);
 });

@@ -1,5 +1,5 @@
 import { activeCardGrants, consumeCardGrant } from './card-update-grants';
-import { cardChangeOpen, cardUpdateOpen } from './card-update-policy';
+import { activityRecordChangeOpen, activityRecordGrantOpen, cardChangeOpen } from './card-update-policy';
 import { query, transaction } from './db.mjs';
 import { addDays, localClock } from './cards';
 import { DAILY, validDay, weekStart } from './domain';
@@ -175,7 +175,6 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
     const grants = await activeCardGrants(subject.id, db);
     const canChange = cardChangeOpen(grants, 'life', now, zone);
-    const unlocked = cardUpdateOpen(grants, 'life', now);
     const ownId = typeof b.id === 'string' ? b.id : '';
     const card = ownId ? (await db.query(
       'SELECT id,life_type,archived,start_date::text AS start,life_end::text AS ends,life_paused AS paused,life_paused_from::text AS "pausedFrom" FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NOT NULL',
@@ -279,6 +278,10 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       versions.find((item) => item.day <= day);
     if (!version) deny('This commitment was not active then.');
     const config = version.config;
+    const recordToday = localClock(now, config.zone).day;
+    const currentPeriod = period === lifePeriod(config.cadence, recordToday);
+    const unlocked = activityRecordGrantOpen(grants, 'life', day, recordToday, currentPeriod, now);
+    const canChangeRecord = activityRecordChangeOpen(grants, 'life', day, recordToday, currentPeriod, now, zone);
     const policy = await lifePolicy(db);
     const grace = { dailyDays: policy?.dailyDays, periodMinutes: log ? policy?.periodMinutes : 0 };
     const scheduled = lifeScheduled(config, day);
@@ -289,7 +292,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     if (day < card.start || (card.ends && day > card.ends && !log) ||
         pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end)) ||
         (!scheduled && !optionalEntry) ||
-        !(unlocked || (log?.status === 'confirmed' ? canChange : lifeOpen(config, day, now, grace))))
+        !(canChangeRecord || (log?.status !== 'confirmed' && lifeOpen(config, day, now, grace))))
       deny('This occurrence is outside its logging window.', 403);
     if (log && Number(b.version) !== log.version) deny('This entry changed. Reopen it before saving.', 409);
     if (log && log.status !== 'draft' && b.draft) deny('A finalized entry can only be corrected.', 409);

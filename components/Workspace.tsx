@@ -2,7 +2,7 @@
 import StelliCheck from './StelliCheck';
 import { CHECK_LABELS, checkSections, type CheckSection } from '@/lib/stelli-check';
 import CardUnlockControls from './CardUnlockControls';
-import { cardChangeOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
+import { activeCardGrant, cardChangeOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import AttachmentList from './AttachmentList';
 import WeeklyCard from './WeeklyCard';
@@ -365,6 +365,7 @@ export default function Workspace() {
       (h) => WEEKLY.includes(h) && entry(h) && entry(h).status !== 'draft',
     ).length;
   const moduleId = activeModule || landingModule(u.tag);
+  const activityUnlock = view === 'light' || view === 'life' ? activeCardGrant(s.cardGrants, view, now) : undefined;
   const allowedChecks = checkSections(u, s.roleScope);
   const moduleInfo = MODULES.find((m) => m.id === moduleId)!;
   const reviewStage = (reviewing?.review_stages as ReviewStage[] | undefined)?.find(
@@ -702,6 +703,10 @@ export default function Workspace() {
               onBack={() => openModule('church')} admin={u.roles.includes('admin')} />
           )}
           {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
+          {activityUnlock?.history_from && activityUnlock.history_through && (
+            <p className="panel" role="status">An administrator reopened activity records from {activityUnlock.history_from}
+              {' through '}{activityUnlock.history_through}. Select the date you want to update.</p>
+          )}
           {view === 'light' && (
             <>
               {lightMemberUnlockActive(now) && (
