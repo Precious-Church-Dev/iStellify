@@ -41,10 +41,12 @@ export default function MinistryModule({
   module,
   state,
   onReview,
+  onCheck,
 }: {
   module: 'care' | 'share' | 'church';
   state: any;
   onReview: () => void;
+  onCheck?: () => void;
 }) {
   const [data, setData] = useState<any>(null),
     [group, setGroup] = useState(''),
@@ -296,6 +298,7 @@ export default function MinistryModule({
                 {name}
               </button>
             ))}
+            {onCheck && <button type="button" onClick={onCheck}>StelliCheck</button>}
             {canPublish && (
               <button className={tab === 'task' ? 'active' : ''} onClick={() => setTab('task')}>
                 {label}Task

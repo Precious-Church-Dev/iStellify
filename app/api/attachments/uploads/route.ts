@@ -9,7 +9,7 @@ import {
 } from '@/lib/drive-storage';
 import { builtInCard, childCard } from '@/lib/card-block-storage';
 import { localClock } from '@/lib/cards';
-import { acceptsAttachment, imageEvidence, uploadDestinationKey } from '@/lib/upload-destinations';
+import { acceptsAttachment, uploadDestinationKey } from '@/lib/upload-destinations';
 import { beginDriveUpload, driveUploadProgress, type DriveProgress } from '@/lib/resumable-drive';
 import {
   attachmentMime,
@@ -224,8 +224,6 @@ export async function POST(req: Request) {
       );
     if (card === 'iTithes' && !mime.startsWith('image/'))
       throw new HttpError(400, 'Choose an image of the digital transaction.');
-    if (imageEvidence(card) && !mime.startsWith('image/'))
-      throw new HttpError(400, 'Choose a PNG, JPEG, WEBP or HEIC image.');
     if (
       !policy.folderId &&
       !(card === 'iNote' && mime.startsWith('image/') && legacyNotesDriveConfigured())

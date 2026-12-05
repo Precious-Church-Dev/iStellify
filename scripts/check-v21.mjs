@@ -36,6 +36,11 @@ const admin = await login('PCM0001'),
 let r = await call(member);
 assert.equal(r.status, 200, JSON.stringify(r.body));
 const today = r.body.today;
+async function cardUpdates(type, mode, memberId = 'demo-PCM0003') {
+  const response = await call(admin, { action: 'cardUpdates', targetKind: 'member',
+    target: memberId, types: [type], mode });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+}
 assert.ok(r.body.profile && r.body.resources && r.body.events && r.body.unlocks);
 console.log('PASS member state and additive schema');
 const previous = new Date(today + 'T12:00:00Z');
@@ -101,6 +106,7 @@ let s = (await call(member)).body;
 const log = s.logs.find((l) => l.habit === 'iPray' && l.period === today),
   points = s.profile.stellar_fragments;
 assert.equal(log.status, 'confirmed');
+await cardUpdates('light', 'submission');
 r = await call(member, {
   action: 'log',
   habit: 'iPray',
@@ -161,9 +167,11 @@ r = await call(member, {
 assert.equal(r.status, 200, JSON.stringify(r.body));
 assert.equal((await call(member)).body.profile.bio, 'A short testimony');
 assert.equal((await call(member, { action: 'profile', bio: 'x'.repeat(251) })).status, 400);
+await cardUpdates('life', 'manual');
 r = await call(member, { action: 'adoptLifeCard', habit: 'iDrink' });
 assert.equal(r.status, 200);
 assert.ok((await call(member)).body.commitments.some((c) => c.habit === 'iDrink'));
+await cardUpdates('life', 'lock');
 console.log('PASS profile validation and preconfigured life card');
 r = await call(servant, {
   action: 'nudge',
@@ -297,8 +305,10 @@ console.log('PASS HISKIDS submissions skip FCG servant verification');
 
 // The member already selected iDrink. Use an initial commitment on a separate
 // account to exercise iEat without changing that member's locked selection.
+await cardUpdates('life', 'manual', 'demo-PCM0008');
 r = await call(outsider, { action: 'adoptLifeCard', habit: 'iEat' });
 assert.equal(r.status, 200, JSON.stringify(r.body));
+await cardUpdates('life', 'lock', 'demo-PCM0008');
 const eatState = (await call(outsider)).body;
 const eat = eatState.commitments.find((item) => item.habit === 'iEat').id;
 r = await call(outsider, { action: 'log', habit: eat, date: today, data: { foodQuality: 'Healthy' } });
@@ -313,7 +323,9 @@ s = (await call(member)).body;
 const partialIntake = s.logs.find((item) => item.habit === drink);
 assert.equal(partialIntake.status, 'draft');
 assert.equal(s.profile.stellar_fragments, beforePhysical);
+await cardUpdates('life', 'manual');
 assert.equal((await call(member, { action: 'saveWaterGoal', habit: drink, target: 500 })).status, 200);
+await cardUpdates('life', 'lock');
 r = await call(member, {
   action: 'log', habit: drink, date: today, version: partialIntake.version, data: { intakeMl: 500 },
 });

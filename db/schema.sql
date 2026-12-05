@@ -150,3 +150,34 @@ CREATE TABLE IF NOT EXISTS life_streak_milestones (
   PRIMARY KEY(member_id,card_id,day)
 );
 ALTER TABLE coach_resources ADD COLUMN IF NOT EXISTS life_cards TEXT[] NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS card_update_grants (
+  member_id TEXT NOT NULL REFERENCES members(id),
+  card_type TEXT NOT NULL CHECK(card_type IN ('light','life')),
+  granted_by TEXT NOT NULL REFERENCES members(id),
+  granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ,
+  until_submission BOOLEAN NOT NULL DEFAULT false,
+  PRIMARY KEY(member_id,card_type)
+);
+ALTER TABLE logs ADD COLUMN IF NOT EXISTS removed BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS stelli_check_votes (
+  member_id TEXT NOT NULL REFERENCES members(id),
+  habit TEXT NOT NULL,
+  period TEXT NOT NULL,
+  verifier_id TEXT NOT NULL REFERENCES members(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK(member_id<>verifier_id),
+  PRIMARY KEY(member_id,habit,period,verifier_id)
+);
+CREATE INDEX IF NOT EXISTS stelli_check_votes_period ON stelli_check_votes(period,habit);
+CREATE TABLE IF NOT EXISTS stelli_check_tithe_votes (
+  period TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK(stage IN ('group','church')),
+  group_id TEXT NOT NULL CHECK((stage='church')=(group_id='')),
+  signature TEXT NOT NULL,
+  verifier_id TEXT NOT NULL REFERENCES members(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(period,stage,group_id,signature)
+);

@@ -1,5 +1,6 @@
 'use client';
 
+import { cardChangeOpen, cardLogOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
 import { useState } from 'react';
 import { X } from 'lucide-react';
 
@@ -7,21 +8,27 @@ export default function PhysicalCard({
   commitment,
   existing,
   day,
-  today,
+  zone,
+  grants,
+  now,
   subject,
   act,
   onClose,
 }: {
   commitment: { id: string; habit: string; water_target_ml: number };
-  existing?: { version: number; data: { intakeMl?: number; foodQuality?: string } };
+  existing?: { version: number; status: string; data: { intakeMl?: number; foodQuality?: string } };
   day: string;
-  today: string;
+  zone: string;
+  grants: CardUpdateGrant[];
+  now: Date;
   subject: string;
   act: (data: Record<string, unknown>) => Promise<unknown>;
   onClose: () => void;
 }) {
   const drink = commitment.habit === 'iDrink';
-  const open = day === today;
+  const canChange = cardChangeOpen(grants, 'life', now, zone);
+  const open = cardLogOpen(grants, 'life', commitment.id, day, now, zone,
+    Boolean(existing && existing.status !== 'draft'), 'daily');
   const intake = existing?.data.intakeMl ?? 0;
   const [goal, setGoal] = useState(String(commitment.water_target_ml));
   const [quality, setQuality] = useState(existing?.data.foodQuality ?? '');
@@ -62,10 +69,10 @@ export default function PhysicalCard({
               void save({ action: 'saveWaterGoal', target: Number(goal) });
             }}>
               <label>Daily water goal (mL)
-                <input type="number" min={250} max={20000} step={1} value={goal} required
+                <input type="number" min={250} max={20000} step={1} value={goal} required disabled={busy || !canChange}
                   onChange={(event) => setGoal(event.target.value)} />
               </label>
-              <button className="button secondary" disabled={busy}>Save water goal</button>
+              <button className="button secondary" disabled={busy || !canChange}>Save water goal</button>
             </form>
             <p role="status">{intake.toLocaleString()} / {commitment.water_target_ml.toLocaleString()} mL</p>
             <progress aria-label="Daily water intake" max={commitment.water_target_ml} value={intake} />
@@ -91,6 +98,11 @@ export default function PhysicalCard({
             {open && <button className="button primary" disabled={busy}>Save nutrition log</button>}
           </form>
         )}
+        {existing && <button type="button" className="text-button" disabled={busy || !canChange}
+          onClick={() => {
+            if (window.confirm('Remove this card entry?'))
+              void save({ action: 'removeCardEntry', date: day, version: existing.version });
+          }}>Remove card entry</button>}
         {error && <p className="error" role="alert">{error}</p>}
       </section>
     </div>

@@ -109,3 +109,32 @@ export async function uploadAttachment(
     window.clearInterval(timer);
   }
 }
+
+// The database/short Drive path uses a single multipart request.
+export function uploadInlineAttachment(
+  upload: AttachmentUpload, signal: AbortSignal, onProgress: (percent: number) => void,
+) {
+  const body = new FormData();
+  body.set('file', upload.file);
+  body.set('subject', upload.subject);
+  body.set('habit', upload.habit);
+  return new Promise<{ id: string }>((resolve, reject) => {
+    signal.throwIfAborted();
+    const request = new XMLHttpRequest();
+    request.open('POST', '/api/attachments');
+    request.responseType = 'json';
+    request.timeout = 90_000;
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.floor((100 * event.loaded) / event.total));
+    };
+    const cancel = () => request.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    request.onloadend = () => signal.removeEventListener('abort', cancel);
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300 && request.response?.id) resolve(request.response);
+      else reject(Error(request.response?.error || 'Upload failed.'));
+    };
+    request.onerror = request.onabort = request.ontimeout = () => reject(Error('Upload interrupted.'));
+    request.send(body);
+  });
+}

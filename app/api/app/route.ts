@@ -1,3 +1,6 @@
+import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
+import { cardChangeOpen, cardLogOpen, cardUpdateOpen } from '@/lib/card-update-policy';
+import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
 import { legacyLifeReset, lifeAction, lifeSnapshot } from '@/lib/stelli-life-service';
@@ -19,7 +22,6 @@ import {
 import {
   acceptsAttachment,
   attachmentRequirement,
-  imageEvidence,
   parseDriveFolder,
   UPLOAD_CARDS,
   uploadDestinationKey,
@@ -31,7 +33,6 @@ import {
   cardWasAbsent,
   fixedIBlock,
   iBlockUnlockHabit,
-  iBlockWindowOpen,
   logIBlock,
   readIBlock,
   submissionStars,
@@ -40,7 +41,6 @@ import {
   cardPeriod,
   localClock,
   submissionOpen,
-  memberSubmissionOpen,
   canDecideReview,
   READ_TYPES,
   scheduled,
@@ -125,7 +125,7 @@ export async function GET(req: Request) {
     if (!validDay(day)) fail('Invalid date.');
     const periods = [day, weekStart(day), cardPeriod('iRate', day), day.slice(0, 7)];
     const own = await run(
-      'SELECT * FROM logs WHERE member_id=$1 AND period=ANY($2::text[]) ORDER BY updated_at DESC',
+      'SELECT * FROM logs WHERE member_id=$1 AND NOT removed AND period=ANY($2::text[]) ORDER BY updated_at DESC',
       [subject.id, periods],
     );
     const all = await run(
@@ -228,6 +228,7 @@ export async function GET(req: Request) {
             'SELECT id,pcm,name,nickname,tag,email,roles,active,spiritual_state,digital_inote,password_hash IS NOT NULL AS activated FROM members ORDER BY pcm',
           ),
           groups: await run('SELECT * FROM groups ORDER BY kind,code'),
+          cardGrants: await run('SELECT member_id,card_type,expires_at,until_submission FROM card_update_grants WHERE expires_at IS NULL OR expires_at>clock_timestamp()'),
           memberships: await run('SELECT * FROM memberships'),
           guardians: await run('SELECT guardian_id,child_id,consent_at FROM guardian_links'),
           audit: await run(
@@ -244,6 +245,7 @@ export async function GET(req: Request) {
     const memberState = await v21State(user, scope, subject, day);
     return Response.json({
       subject,
+      cardGrants: await activeCardGrants(subject.id),
       dailyProgress: await memberDailyProgress(user.id, memberState.profile.timezone),
       date: day,
       scope: subjectScope,
@@ -299,6 +301,11 @@ export async function POST(req: Request) {
       b = await req.json(),
       scope = await memberships(u.id),
       today = churchDate();
+    if (b.action === 'cardUpdates') {
+      if (!isAdmin(u)) fail('Administrator permission required.', 403);
+      const count = await changeCardGrants(u.id, b);
+      return Response.json({ ok: true, message: `Card access updated for ${count} ${count === 1 ? 'member' : 'members'}.` });
+    }
     const subject = await subjectFor(u, b.subject || u.id);
     const result = await v21Action(b, u, scope, subject);
     if (result) return result;
@@ -379,7 +386,8 @@ export async function POST(req: Request) {
         const now = new Date();
         const day = localClock(now, zone).day;
         const prior = cardIBlock(await loadIBlocks(subject.id, db), habit, day, commitment);
-        const canEdit = !prior || iBlockWindowOpen(now, zone);
+        const canEdit = !prior || cardChangeOpen(await activeCardGrants(subject.id, db),
+          builtInCard(habit) ? 'light' : 'life', now, zone);
         const unlockHabit = iBlockUnlockHabit(habit);
         if (isRequest) {
           if (canEdit) fail('This iBlock is already editable.', 409);
@@ -425,7 +433,15 @@ export async function POST(req: Request) {
         data = b.data || {};
       if (typeof data !== 'object' || Array.isArray(data)) fail('Enter valid card details.');
       if (builtInCard(habit)) delete data.extraActions;
-      if (!acceptsAttachment(habit)) delete data.attachmentId;
+      if (acceptsAttachment(habit) && data.attachmentIds !== undefined &&
+          (!Array.isArray(data.attachmentIds) || data.attachmentIds.some((id: unknown) =>
+            typeof id !== 'string' || !id || id.length > 128)))
+        fail('Choose valid card attachments.');
+      const attachmentIds = acceptsAttachment(habit) ? cardAttachmentIds(data) : [];
+      if (attachmentIds.length > MAX_CARD_ATTACHMENTS || new Set(attachmentIds).size !== attachmentIds.length)
+        fail('Choose up to ' + MAX_CARD_ATTACHMENTS + ' distinct files per card.');
+      delete data.attachmentId;
+      delete data.attachmentIds;
       if (habit === 'iNote') {
         data.noteMode ??= data.digitalNotes === true ? 'digital' : 'written';
         if (!['written', 'digital'].includes(data.noteMode)) fail('Choose a note format.');
@@ -447,7 +463,11 @@ export async function POST(req: Request) {
         delete data.bup;
         delete data.notes;
         data.digitalNotes = data.noteMode === 'digital';
-        if (data.digitalNotes) delete data.attachmentId;
+        if (data.digitalNotes) attachmentIds.length = 0;
+      }
+      if (attachmentIds.length) {
+        data.attachmentIds = attachmentIds;
+        data.attachmentId = attachmentIds[0];
       }
       if (!validDay(day) || day > localToday) fail('Choose today or an earlier date.');
       let frequency = DAILY.includes(habit)
@@ -483,8 +503,6 @@ export async function POST(req: Request) {
           [subject.id, habit, period],
         )
       )[0];
-      if (!memberSubmissionOpen(habit, day, new Date(), zone, frequency) && !grace)
-        fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
       if (subject.tag === 'StelliKids' && !childCard(habit) && builtInCard(habit))
         fail('This activity is not enabled for children in the pilot.');
       if (!b.draft) {
@@ -521,7 +539,7 @@ export async function POST(req: Request) {
         )
           fail('Select attendance and a reason when absent.');
         const requiredAttachment = attachmentRequirement(habit, data);
-        if (requiredAttachment && (typeof data.attachmentId !== 'string' || !data.attachmentId))
+        if (requiredAttachment && !attachmentIds.length)
           fail(requiredAttachment);
         if (
           habit === 'iNote' &&
@@ -533,7 +551,7 @@ export async function POST(req: Request) {
           habit === 'iSpeak' &&
           data.answerMode !== 'written' &&
           !String(data.answer || '').trim() &&
-          !(data.answerMode === undefined && data.attachmentId)
+          !(data.answerMode === undefined && attachmentIds.length)
         )
           fail('Add your digital answer before submitting.');
         if (habit === 'iSpeak') {
@@ -604,8 +622,9 @@ export async function POST(req: Request) {
       );
       const savedStatus = await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
-        if (!grace && !memberSubmissionOpen(habit, day, new Date(), zone, frequency))
-          fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
+        const type = builtInCard(habit) ? 'light' : 'life';
+        const grants = await activeCardGrants(subject.id, db);
+        const now = new Date();
         if (grace) {
           const g = (
             await db.query(
@@ -620,7 +639,10 @@ export async function POST(req: Request) {
           [subject.id, habit, period],
         );
         const log = prior.rows[0];
-        if (log && Number(b.version) !== log.version)
+        if (!grace && !cardLogOpen(grants, type, habit, day, now, zone,
+          Boolean(log && !log.removed && log.status !== 'draft'), frequency))
+          fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
+        if (log && !log.removed && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
         const groupIds: string[] = log?.group_ids ?? groupsForHabit.map((group) => group.group_id);
         const reviewCard = SERVANT_VERIFIED_CARDS.includes(habit);
@@ -695,11 +717,11 @@ export async function POST(req: Request) {
         if (data.extraActions !== undefined)
           data.extraActions = additionalActions(data.extraActions).join('\n');
         const id = log?.id || token();
-        if (data.attachmentId) {
+        for (const attachmentId of [...attachmentIds].sort()) {
           const attachment = (
             await db.query(
               'SELECT log_id,upload_habit,mime FROM attachments WHERE id=$1 AND owner_id=$2 FOR UPDATE',
-              [data.attachmentId, subject.id],
+              [attachmentId, subject.id],
             )
           ).rows[0];
           if (
@@ -715,10 +737,6 @@ export async function POST(req: Request) {
             attachment.log_id !== id
           )
             fail('Upload the required file from this card.');
-          if (
-            imageEvidence(habit) && !attachment.mime.startsWith('image/') && attachment.log_id !== id
-          )
-            fail('Upload an image for this card.');
         }
         if (log) {
           await db.query(
@@ -726,7 +744,7 @@ export async function POST(req: Request) {
             [token(), id, log.version, JSON.stringify(log.data), log.status, u.id],
           );
           await db.query(
-            'UPDATE logs SET data=$1,status=$4,required_servant_reviews=$5,version=version+1,updated_at=now(),entered_by=$2 WHERE id=$3',
+            'UPDATE logs SET data=$1,status=$4,removed=false,required_servant_reviews=$5,version=version+1,updated_at=now(),entered_by=$2 WHERE id=$3',
             [
               JSON.stringify(data),
               u.id,
@@ -759,6 +777,7 @@ export async function POST(req: Request) {
           await syncFragmentTotal(db, subject.id);
         }
         if (!draft) {
+          if (cardUpdateOpen(grants, type, now)) await consumeCardGrant(db, subject.id, type);
           const points = submissionStars(habit, data);
           await db.query(
             'INSERT INTO fragment_credits(log_id,member_id,points) VALUES($1,$2,$3) ON CONFLICT(log_id) DO UPDATE SET points=excluded.points',
@@ -777,8 +796,8 @@ export async function POST(req: Request) {
               [subject.id, habit, period],
             );
         }
-        if (data.attachmentId)
-          await db.query('UPDATE attachments SET log_id=$1 WHERE id=$2', [id, data.attachmentId]);
+        if (attachmentIds.length)
+          await db.query('UPDATE attachments SET log_id=$1 WHERE id=ANY($2::text[])', [id, attachmentIds]);
         await audit(
           u.id,
           log ? 'log.correct' : 'log.submit',
@@ -795,13 +814,47 @@ export async function POST(req: Request) {
           : savedStatus === 'confirmed' ? 'Activity saved.' : 'Activity saved for review.',
       });
     }
+    if (b.action === 'removeCardEntry') {
+      const habit = String(b.habit);
+      const day = String(b.date || '');
+      if (!validDay(day) || day > localToday) fail('Choose an existing card entry.');
+      await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        const commitment = !builtInCard(habit) && (await db.query(
+          'SELECT frequency FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NULL AND NOT archived',
+          [habit, subject.id],
+        )).rows[0];
+        if (!builtInCard(habit) && !commitment) fail('This card is unavailable.', 404);
+        if (!cardChangeOpen(await activeCardGrants(subject.id, db), commitment ? 'life' : 'light', new Date(), zone))
+          fail('Card changes are open on Sundays from 1:00 to 3:00 PM.', 403);
+        const period = cardPeriod(habit, day, commitment?.frequency);
+        const log = (await db.query(
+          'SELECT * FROM logs WHERE member_id=$1 AND habit=$2 AND period=$3 AND NOT removed FOR UPDATE',
+          [subject.id, habit, period],
+        )).rows[0];
+        if (!log || Number(b.version) !== log.version) fail('This entry changed. Reload and try again.', 409);
+        await db.query(
+          'INSERT INTO log_versions(id,log_id,version,data,status,actor_id) VALUES($1,$2,$3,$4,$5,$6)',
+          [token(), log.id, log.version, JSON.stringify(log.data), log.status, u.id],
+        );
+        await db.query("UPDATE logs SET removed=true,status='draft',data='{}',version=version+1,updated_at=now() WHERE id=$1", [log.id]);
+        await db.query('DELETE FROM fragment_credits WHERE log_id=$1', [log.id]);
+        if (DAILY.includes(habit)) {
+          const streaks = await lightStreaks(db, subject.id, localToday);
+          await reconcileStreak(db, subject.id, habit, streaks[habit].milestones, await lifePolicy(db));
+        }
+        await syncFragmentTotal(db, subject.id);
+        await audit(u.id, 'log.remove', log.id, { habit, period, version: log.version }, db);
+      });
+      return Response.json({ ok: true, message: 'Card entry removed.' });
+    }
     if (b.action === 'review') {
       if (!['confirmed', 'flagged'].includes(b.decision)) fail('Choose confirm or flag.');
       if (b.decision === 'flagged' && !String(b.reason || '').trim())
         fail('A flag needs a reason.');
       await transaction(async (db: any) => {
         const r = await db.query(
-          `SELECT l.*, ${servantReviewTarget} AS servant_review_target FROM logs l WHERE l.id=$1 FOR UPDATE OF l`,
+          `SELECT l.*, ${servantReviewTarget} AS servant_review_target FROM logs l WHERE l.id=$1 AND NOT l.removed FOR UPDATE OF l`,
           [b.id],
         );
         const log = r.rows[0];
@@ -884,12 +937,17 @@ export async function POST(req: Request) {
       const target = Number(b.target);
       if (!Number.isInteger(target) || target < 250 || target > 20000)
         fail('Enter a daily goal from 250 to 20,000 mL.');
-      const saved = await query(
-        "UPDATE commitments SET water_target_ml=$1 WHERE id=$2 AND member_id=$3 AND habit='iDrink' AND archived=false RETURNING id",
-        [target, b.habit, subject.id],
-      );
-      if (!saved.rows.length) fail('Hydration commitment is unavailable.', 404);
-      await audit(u.id, 'hydration.goal', b.habit);
+      await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        if (!cardChangeOpen(await activeCardGrants(subject.id, db), 'life', new Date(), zone))
+          fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
+        const saved = await db.query(
+          "UPDATE commitments SET water_target_ml=$1 WHERE id=$2 AND member_id=$3 AND habit='iDrink' AND archived=false RETURNING id",
+          [target, b.habit, subject.id],
+        );
+        if (!saved.rows.length) fail('Hydration commitment is unavailable.', 404);
+        await audit(u.id, 'hydration.goal', b.habit, {}, db);
+      });
       return Response.json({ ok: true, message: 'Daily water goal saved.' });
     }
     if (b.action === 'commitment') {
@@ -917,8 +975,7 @@ export async function POST(req: Request) {
       await transaction(async (db: any) => {
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
         if (await legacyLifeReset(db)) fail('Use the new StelliCard Library or Create Custom StelliCard.', 403);
-        const history = await db.query('SELECT 1 FROM commitments WHERE member_id=$1 LIMIT 1', [subject.id]);
-        if (history.rows.length && !iBlockWindowOpen(new Date(), zone))
+        if (!cardChangeOpen(await activeCardGrants(subject.id, db), 'life', new Date(), zone))
           fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
         await db.query(
           'INSERT INTO commitments(id,member_id,habit,frequency,planned_time,duration,plan,start_date,lock_until,schedule) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
@@ -932,15 +989,17 @@ export async function POST(req: Request) {
       });
     }
     if (b.action === 'archiveCommitment') {
-      const rows = await run(
-        'SELECT id,lock_until::text AS lock_until FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NULL AND archived=false',
-        [b.id, subject.id],
-      );
-      if (!rows.length) fail('Habit not found.', 404);
-      if (!iBlockWindowOpen(new Date(), zone) && !(isAdmin(u) && String(b.reason || '').trim()))
-        fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
-      await query('UPDATE commitments SET archived=true WHERE id=$1', [b.id]);
-      await audit(u.id, 'commitment.archive', b.id, { reason: b.reason || 'window ended' });
+      await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+        if (!cardChangeOpen(await activeCardGrants(subject.id, db), 'life', new Date(), zone))
+          fail('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
+        const result = await db.query(
+          'UPDATE commitments SET archived=true WHERE id=$1 AND member_id=$2 AND life_type IS NULL AND NOT archived RETURNING id',
+          [b.id, subject.id],
+        );
+        if (!result.rows.length) fail('Habit not found.', 404);
+        await audit(u.id, 'commitment.archive', b.id, {}, db);
+      });
       return Response.json({ ok: true });
     }
     if (b.action === 'nudge') {
@@ -1212,7 +1271,6 @@ export async function POST(req: Request) {
       const g = (await run('SELECT * FROM groups WHERE id=$1', [b.group]))[0];
       if (!g) fail('Group not found.');
       if (
-        (role === 'auditor' && g.kind !== 'finance') ||
         (role === 'servant' && g.kind !== 'care') ||
         (role === 'captain' && g.kind !== 'share')
       )

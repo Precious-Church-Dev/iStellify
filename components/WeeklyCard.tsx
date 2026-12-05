@@ -1,4 +1,6 @@
 'use client';
+import { cardChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
+import { cardAttachmentIds } from '@/lib/card-attachments';
 import StelliLightSchedule from './StelliLightSchedule';
 import { useEffect, useState } from 'react';
 import { X, ChevronLeft, ChevronRight, LockKeyhole, Download, Bell } from 'lucide-react';
@@ -9,7 +11,6 @@ import {
   cardPeriod,
   fragments,
   hasTemporaryLightAccess,
-  memberSubmissionOpen,
   scheduled,
 } from '@/lib/cards';
 import { weekStart } from '@/lib/domain';
@@ -131,7 +132,8 @@ export default function WeeklyCard({
     (!commitment ||
       day >= String(commitment.start_date).slice(0, 10) ||
       keyFor(day) === keyFor(state.today)) &&
-    (memberSubmissionOpen(habit, day, clock, state.timezone, frequency) || Boolean(grace(day)));
+    (cardLogOpen(state.cardGrants, commitment ? 'life' : 'light', habit, day, clock,
+      state.timezone, Boolean(existing(day) && existing(day).status !== 'draft'), frequency) || Boolean(grace(day)));
   const update = (day: string, k: string, v: any) => {
     setDrafts((d) => ({ ...d, [day]: { ...values(day), [k]: v } }));
     setSelected(day);
@@ -467,15 +469,29 @@ export default function WeeklyCard({
               habit={habit}
               subject={state.subject.id}
               disabled={!editable || busy}
-              attachment={active.attachmentId}
+              attachments={cardAttachmentIds(active)}
               onUploading={setUploading}
               onChange={(value) =>
                 setDrafts((prior) => ({
                   ...prior,
-                  [selected]: { ...values(selected), ...prior[selected], attachmentId: value },
+                  [selected]: { ...values(selected), ...prior[selected], attachmentIds: value },
                 }))
               }
             />}
+            {existing(selected) && <button type="button" className="text-button"
+              disabled={busy || uploading || !cardChangeOpen(state.cardGrants, commitment ? 'life' : 'light', clock, state.timezone)}
+              onClick={async () => {
+                if (!window.confirm('Remove this card entry?')) return;
+                setBusy(true);
+                try {
+                  await act({ action: 'removeCardEntry', subject: state.subject.id, habit, date: selected,
+                    version: existing(selected).version });
+                  setLogs((prior: any[]) => prior.filter((entry) => entry.id !== existing(selected).id));
+                  setDrafts({});
+                  setNotice('Card entry removed.');
+                } catch (failure) { setError((failure as Error).message); }
+                finally { setBusy(false); }
+              }}>Remove card entry</button>}
             <p className="fine-print">
               {state.timezone} · Daily habits open only for today; weekly and monthly habits open
               for their current period. Past periods without a log show No Submission / Absent.

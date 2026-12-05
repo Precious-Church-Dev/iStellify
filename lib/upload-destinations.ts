@@ -31,7 +31,3 @@ export function attachmentRequirement(habit: string, data: Record<string, unknow
 export function acceptsAttachment(habit: string) {
   return !RESTRICTED_ATTACHMENT_CARDS.includes(habit);
 }
-
-export function imageEvidence(habit: string) {
-  return ['iNote', 'iSpeak', 'iTithes'].includes(habit);
-}

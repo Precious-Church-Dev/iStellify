@@ -487,6 +487,33 @@ legend {
   border-radius: 5px;
   padding: 0 5px;
 }
+.minister-task-nav {
+  margin: 0 0 18px;
+}
+.minister-task-nav .nav-caption {
+  margin-bottom: 5px;
+}
+.sidebar .minister-task-nav button {
+  color: var(--ink);
+  font-weight: 600;
+}
+.sidebar .minister-task-nav button svg {
+  color: var(--gold, #a7843f);
+  flex: 0 0 auto;
+}
+.minister-task-link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.minister-task-link h2 {
+  margin-bottom: 4px;
+}
+.minister-task-link p {
+  margin: 0;
+}
 .sidebar-bottom {
   margin-top: auto;
 }

@@ -1,34 +1,35 @@
 'use client';
+import { MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
+import AttachmentList from './AttachmentList';
 import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { ATTACHMENT_MAX_BYTES, uploadSizeLabel, validateUploadSize } from '@/lib/upload-policy';
-import { uploadAttachment, type AttachmentUpload } from '@/lib/upload-client';
+import { uploadAttachment, uploadInlineAttachment, type AttachmentUpload } from '@/lib/upload-client';
 
 export default function CardAttachment({
   habit,
   subject,
-  attachment,
+  attachments,
   disabled,
   onChange,
   onUploading,
   label,
   required,
-  imageOnly,
 }: {
   habit: string;
   subject: string;
-  attachment?: string;
+  attachments: string[];
   disabled: boolean;
-  onChange: (id: string) => void;
+  onChange: (ids: string[]) => void;
   onUploading?: (value: boolean) => void;
   label?: string;
   required?: boolean;
-  imageOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
   const [policy, setPolicy] = useState<{ maxFileBytes: number; drive: boolean } | null>(null);
+  const [uploadName, setUploadName] = useState('');
   const pending = useRef<AttachmentUpload | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
@@ -56,7 +57,12 @@ export default function CardAttachment({
     }
     pending.current = null;
   }
-  async function send(file: File) {
+  async function send(files: File[]) {
+    if (attachments.length + files.length > MAX_CARD_ATTACHMENTS) {
+      setError(`Attach up to ${MAX_CARD_ATTACHMENTS} files per card.`);
+      return;
+    }
+    const saved = [...attachments];
     setError('');
     setBusy(true);
     setProgress(0);
@@ -64,41 +70,32 @@ export default function CardAttachment({
     const abort = new AbortController();
     controller.current = abort;
     try {
-      if (
-        pending.current &&
-        (pending.current.file !== file ||
-          pending.current.subject !== subject ||
-          pending.current.habit !== habit)
-      )
-        await discard();
-      let result;
-      if (policy && file.size > policy.maxFileBytes)
-        throw Error(`Maximum file size is ${uploadSizeLabel(policy.maxFileBytes)} for this card.`);
-      if (file.size > ATTACHMENT_MAX_BYTES) {
-        validateUploadSize(file.size);
-        if (pending.current?.file !== file || pending.current.subject !== subject)
-          pending.current = { file, subject, habit };
-        result = await uploadAttachment(pending.current, abort.signal, setProgress);
-      } else {
+      for (const file of files) {
+        setUploadName(file.name);
+        setProgress(0);
+        if (pending.current && (pending.current.file !== file ||
+          pending.current.subject !== subject || pending.current.habit !== habit)) {
+          await discard();
+        }
+        if (policy && file.size > policy.maxFileBytes)
+          throw Error(`Maximum file size is ${uploadSizeLabel(policy.maxFileBytes)} for this card.`);
+        const upload = pending.current ?? { file, subject, habit };
+        const resumable = file.size > ATTACHMENT_MAX_BYTES;
+        if (resumable) {
+          validateUploadSize(file.size);
+          pending.current = upload;
+        }
+        const result = resumable
+          ? await uploadAttachment(upload, abort.signal, setProgress)
+          : await uploadInlineAttachment(upload, abort.signal, setProgress);
+        saved.push(result.id);
+        onChange([...saved]);
         pending.current = null;
-        const body = new FormData();
-        body.set('file', file);
-        body.set('subject', subject);
-        body.set('habit', habit);
-        const response = await fetch('/api/attachments', {
-          method: 'POST',
-          body,
-          signal: abort.signal,
-        });
-        result = await response.json();
-        if (!response.ok) throw Error(result.error || 'Upload failed.');
       }
-      onChange(result.id);
-      pending.current = null;
     } catch (error) {
       setError(
         abort.signal.aborted
-          ? 'Upload paused. Use Resume upload to continue.'
+          ? pending.current ? 'Upload paused. Use Resume upload to continue.' : 'Upload interrupted.'
           : (error as Error).message,
       );
     } finally {
@@ -112,24 +109,19 @@ export default function CardAttachment({
       <label className="upload-field">
         <Upload size={17} />
         {busy
-          ? `Uploading… ${progress}%`
-          : attachment
-            ? 'Replace attachment'
-            : label || 'Attach an image or PDF'}
+          ? `Uploading ${uploadName}… ${progress}%`
+          : label || 'Add images or PDFs'}
         <input
           type="file"
-          accept={
-            imageOnly
-              ? 'image/png,image/jpeg,image/webp,image/heic'
-              : 'image/png,image/jpeg,image/webp,image/heic,application/pdf'
-          }
-          disabled={disabled || busy}
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/heic,application/pdf,.heic"
+          disabled={disabled || busy || attachments.length >= MAX_CARD_ATTACHMENTS}
           onChange={async (event) => {
             const input = event.currentTarget;
-            const file = input.files?.[0];
-            if (!file) return;
+            const files = Array.from(input.files || []);
+            if (!files.length) return;
             try {
-              await send(file);
+              await send(files);
             } finally {
               input.value = '';
             }
@@ -138,16 +130,16 @@ export default function CardAttachment({
       </label>
       {policy && (
         <small className="muted">
-          Up to {uploadSizeLabel(policy.maxFileBytes)} per file
+          Up to {MAX_CARD_ATTACHMENTS} files, {uploadSizeLabel(policy.maxFileBytes)} per file
           {policy.drive ? ' with church Google Drive' : ''}. Keep this page open while uploading.
         </small>
       )}
-      {busy && pending.current && (
+      {busy && (
         <div>
-          <progress value={progress} max={100} aria-label="Upload progress" />
-          <button type="button" className="text-button" onClick={() => controller.current?.abort()}>
+          <progress value={progress} max={100} aria-label={'Upload progress for ' + uploadName} />
+          {pending.current && <button type="button" className="text-button" onClick={() => controller.current?.abort()}>
             Pause upload
-          </button>
+          </button>}
         </div>
       )}
       {!busy && pending.current && error && pending.current.subject === subject && (
@@ -156,7 +148,7 @@ export default function CardAttachment({
             type="button"
             className="text-button"
             disabled={disabled}
-            onClick={() => send(pending.current!.file)}
+            onClick={() => send([pending.current!.file])}
           >
             Resume upload
           </button>
@@ -177,20 +169,9 @@ export default function CardAttachment({
           </button>
         </div>
       )}
-      {attachment && (
-        <div className="inline-actions">
-          <a href={'/api/attachments?id=' + encodeURIComponent(attachment)}>Download attachment</a>
-          <button
-            type="button"
-            className="text-button"
-            disabled={disabled || busy}
-            onClick={() => onChange('')}
-          >
-            Remove attachment
-          </button>
-        </div>
-      )}
-      {required && !attachment && <small className="muted">Required for submission.</small>}
+      <AttachmentList ids={attachments} disabled={disabled || busy}
+        remove={(id) => onChange(attachments.filter((item) => item !== id))} />
+      {required && !attachments.length && <small className="muted">Required for submission.</small>}
       {error && (
         <p className="error" role="alert">
           {error}

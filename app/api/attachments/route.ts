@@ -1,3 +1,6 @@
+import { activityCheckAccess, checkActivitySection } from '@/lib/stelli-check';
+import { checkMemberships } from '@/lib/stelli-check-service';
+import { cardAttachmentIds } from '@/lib/card-attachments';
 import {
   legacyNotesDriveConfigured,
   saveDriveAttachment,
@@ -5,7 +8,7 @@ import {
   driveToken,
 } from '@/lib/drive-storage';
 import { builtInCard, childCard } from '@/lib/card-block-storage';
-import { acceptsAttachment, imageEvidence, uploadDestinationKey } from '@/lib/upload-destinations';
+import { acceptsAttachment, uploadDestinationKey } from '@/lib/upload-destinations';
 import { localClock } from '@/lib/cards';
 import { query, transaction } from '@/lib/db.mjs';
 import { audit, HttpError, memberships, requireUser, sameOrigin, token } from '@/lib/security';
@@ -58,8 +61,6 @@ export async function POST(req: Request) {
     if (!member) throw new HttpError(404, 'Member is unavailable.');
     if (habit === 'iTithes' && !mime.startsWith('image/'))
       throw new HttpError(400, 'Choose an image of the digital transaction.');
-    if (imageEvidence(habit) && !mime.startsWith('image/'))
-      throw new HttpError(400, 'Choose a PNG, JPEG, WEBP or HEIC image.');
     let card = '';
     if (habit && builtInCard(habit)) {
       if (member.tag === 'StelliKids' && !childCard(habit))
@@ -158,10 +159,14 @@ export async function POST(req: Request) {
 }
 export async function GET(req: Request) {
   try {
-    const u = await requireUser(),
-      id = new URL(req.url).searchParams.get('id');
+    const u = await requireUser();
+    const params = new URL(req.url).searchParams;
+    const id = params.get('id');
+    const metadata = params.get('metadata') === 'true';
     const r = await query(
-      'SELECT a.*,l.member_id,l.habit,l.group_ids FROM attachments a LEFT JOIN logs l ON l.id=a.log_id WHERE a.id=$1',
+      `SELECT a.id,a.owner_id,a.log_id,a.name,a.mime,a.drive_file_id${metadata ? '' : ',a.body'},
+        l.member_id,l.habit,l.group_ids,l.data,l.status
+        FROM attachments a LEFT JOIN logs l ON l.id=a.log_id WHERE a.id=$1`,
       [id],
     );
     const a = r.rows[0];
@@ -172,13 +177,20 @@ export async function GET(req: Request) {
     ]);
     if (a.owner_id !== u.id && !g.rows.length) {
       const scope = a.log_id ? await memberships(u.id) : [];
-      const allowed =
-        a.log_id &&
-        (a.habit === 'iTithes'
-          ? canFinance(u, scope, a as any)
-          : ['iNote', 'iSpeak'].includes(String(a.habit)) && canReview(u, scope, a as any));
+      let allowed = false;
+      if (a.log_id && a.status !== 'draft' && cardAttachmentIds(a.data).includes(a.id)) {
+        allowed = a.habit === 'iTithes' ? canFinance(u, scope, a as any)
+          : ['iNote', 'iSpeak'].includes(String(a.habit)) && canReview(u, scope, a as any);
+        const section = checkActivitySection(String(a.habit));
+        if (!allowed && section) {
+          const groups = (await checkMemberships({ query }, [a.owner_id])).get(a.owner_id) ?? [];
+          allowed = activityCheckAccess(u, scope, a.owner_id, groups, section, false).view;
+        }
+      }
       if (!allowed) throw new HttpError(403, 'This attachment is private.');
     }
+    if (metadata) return Response.json({ name: a.name, mime: a.mime }, { headers: { 'Cache-Control': 'no-store' } });
+    const inline = params.get('preview') === 'true' && (a.mime.startsWith('image/') || a.mime === 'application/pdf');
     let body: BodyInit = new Uint8Array(a.body as Buffer);
     const downloadHeaders: Record<string, string> = {};
     if (a.drive_file_id) {
@@ -210,11 +222,9 @@ export async function GET(req: Request) {
       status: downloadHeaders['content-range'] ? 206 : 200,
       headers: {
         ...downloadHeaders,
-        'Content-Type':
-          new URL(req.url).searchParams.get('preview') === 'true' && a.mime.startsWith('image/')
-            ? a.mime
-            : 'application/octet-stream',
-        'Content-Disposition': `${new URL(req.url).searchParams.get('preview') === 'true' && a.mime.startsWith('image/') ? 'inline' : 'attachment'}; filename="${a.name}"`,
+        'Content-Type': inline ? a.mime : 'application/octet-stream',
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${a.name}"`,
+        'Content-Security-Policy': "sandbox",
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },

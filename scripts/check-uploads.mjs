@@ -171,18 +171,19 @@ assert.equal(
   413,
 );
 assert.equal((await call('/api/app', { ...setting, card: 'iTithes' }, admin)).status, 200);
-assert.equal(
-  (
-    await call(
-      '/api/attachments/uploads',
-      { ...start, habit: 'iTithes', header: Buffer.from('%PDF-').toString('base64') },
-      alex,
-    )
-  ).status,
-  400,
+const receipt = await call('/api/attachments/uploads',
+  { ...start, habit: 'iTithes', name: 'synthetic.pdf', header: Buffer.from('%PDF-').toString('base64') },
+  alex,
 );
+assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+assert.ok(receipt.body.uploadId);
+const discardReceipt = await fetch(base + '/api/attachments/uploads?id=' + receipt.body.uploadId, {
+  method: 'DELETE',
+  headers: { Origin: base, Cookie: alex },
+});
+assert.equal(discardReceipt.status, 200);
 console.log(
-  'PASS admin-only configuration, private member allowances, independent card limits and image-only tithe evidence',
+  'PASS admin-only configuration, private member allowances, independent card limits and PDF tithe evidence',
 );
 // Remaining reservations share the original daily quota with completed uploads.
 for (let n = 0; n < 17; n++)

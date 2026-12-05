@@ -1,3 +1,5 @@
+import { activeCardGrants } from './card-update-grants';
+import { cardChangeOpen, cardLogOpen } from './card-update-policy';
 import { query, transaction } from './db.mjs';
 import { iBlockUnlockLabel } from './card-blocks';
 import { audit, HttpError, memberships, token } from './security';
@@ -34,7 +36,7 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     .toISOString()
     .slice(0, 10);
   const logs = await rows(
-    "SELECT l.*,(SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url FROM logs l WHERE member_id=$1 AND period>=$2 AND period<=$3 ORDER BY updated_at DESC",
+    "SELECT l.*,(SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url FROM logs l WHERE member_id=$1 AND NOT removed AND period>=$2 AND period<=$3 ORDER BY updated_at DESC",
     [subject.id, from, until],
   );
   const candidates = await rows(
@@ -358,8 +360,13 @@ export async function v21Action(
         )[0];
     if (!allHabits.includes(habit) && !c) deny('Habit not found.', 404);
     const period = cardPeriod(habit, day, c?.frequency);
-    if (memberSubmissionOpen(habit, day, new Date(), zone, c?.frequency))
-      deny('This submission window is already open.');
+    const entry = (await rows(
+      'SELECT status FROM logs WHERE member_id=$1 AND habit=$2 AND period=$3 AND NOT removed',
+      [subject.id, habit, period],
+    ))[0];
+    if (cardLogOpen(await activeCardGrants(subject.id), c ? 'life' : 'light', habit, day, new Date(),
+      zone, Boolean(entry && entry.status !== 'draft'), c?.frequency))
+      deny('This card is already editable.');
     const active = await rows(
       "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND (status='pending' OR (status='approved' AND expires_at>now()))",
       [subject.id, habit, period],
@@ -451,7 +458,7 @@ export async function v21Action(
       const history = await db.query('SELECT habit,archived FROM commitments WHERE member_id=$1', [subject.id]);
       if (history.rows.some((item: any) => item.habit === preset[0] && !item.archived)) return;
       if (await legacyLifeReset(db)) deny('Use the new StelliCard Library or Create Custom StelliCard.', 403);
-      if (history.rows.length && !iBlockWindowOpen(new Date(), zone))
+      if (!cardChangeOpen(await activeCardGrants(subject.id, db), 'life', new Date(), zone))
         deny('StelliLife changes are open Sundays from 1:00 to 3:00 PM.', 403);
       const day = localClock(new Date(), zone).day;
       await db.query(

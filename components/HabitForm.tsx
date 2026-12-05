@@ -1,7 +1,9 @@
 'use client';
+import { cardChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
+import { cardAttachmentIds } from '@/lib/card-attachments';
 import { useEffect, useState } from 'react';
 import { X, Clock3, Check } from 'lucide-react';
-import { cardPeriod, hasTemporaryLightAccess, memberSubmissionOpen } from '@/lib/cards';
+import { cardPeriod, hasTemporaryLightAccess } from '@/lib/cards';
 import {
   cardIBlock,
   cardWasAbsent,
@@ -16,7 +18,7 @@ import IBlockPanel from './IBlockPanel';
 import CardAttachment from './CardAttachment';
 import SharingAttempts from './SharingAttempts';
 import StelliLightSchedule from './StelliLightSchedule';
-import { acceptsAttachment, attachmentRequirement, imageEvidence } from '@/lib/upload-destinations';
+import { acceptsAttachment, attachmentRequirement } from '@/lib/upload-destinations';
 import { cents } from '@/lib/domain';
 import {
   BSM_FIELDS, PRAISE_ABSENCE_REASONS, PRAISE_ATTENDANCE, SERVANT_VERIFIED_CARDS, isFcgCareGroup,
@@ -47,7 +49,7 @@ export default function HabitForm({
 }: Props) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [attachment, setAttachment] = useState(existing?.data?.attachmentId || ''),
+    [attachments, setAttachments] = useState(() => cardAttachmentIds(existing?.data)),
     [uploading, setUploading] = useState(false),
     [unlock, setUnlock] = useState(false),
     [reason, setReason] = useState(''),
@@ -60,7 +62,7 @@ export default function HabitForm({
     [noteMode, setNoteMode] = useState(
       (state.digitalINote || existing?.status !== 'draft' && existing?.data) &&
         (existing?.data?.noteMode === 'digital' || existing?.data?.digitalNotes === true ||
-          (!existing?.data?.noteMode && !existing?.data?.attachmentId && (
+          (!existing?.data?.noteMode && !cardAttachmentIds(existing?.data).length && (
             existing?.data?.notes || BSM_FIELDS.some((field) => existing?.data?.[field.legacy])
           )))
         ? 'digital'
@@ -68,7 +70,7 @@ export default function HabitForm({
     ),
     [answerMode, setAnswerMode] = useState(
       existing?.data?.answerMode ||
-        (existing?.data?.attachmentId && !existing?.data?.answer ? 'written' : 'digital'),
+        (cardAttachmentIds(existing?.data).length && !existing?.data?.answer ? 'written' : 'digital'),
     ),
     [method, setMethod] = useState(existing?.data?.method || 'Cash'),
     [titheAmounts, setTitheAmounts] = useState<Record<string, string>>({
@@ -85,7 +87,8 @@ export default function HabitForm({
   }, []);
   const period = cardPeriod(habit, date);
   const editable =
-    memberSubmissionOpen(habit, date, clock, state.timezone) ||
+    cardLogOpen(state.cardGrants, 'light', habit, date, clock, state.timezone,
+      Boolean(existing && existing.status !== 'draft')) ||
     state.unlocks.some(
       (r: any) =>
         r.member_id === subject &&
@@ -110,7 +113,7 @@ export default function HabitForm({
       ? 'Upload written iNote'
       : habit === 'iSpeak'
         ? 'Upload written answer'
-        : habit === 'iTithes' ? 'Upload transaction screenshot (optional)' : undefined;
+        : habit === 'iTithes' ? 'Upload transaction evidence (optional)' : undefined;
   let grandTotal: number | undefined;
   if (habit === 'iTithes') {
     try {
@@ -132,7 +135,7 @@ export default function HabitForm({
       data.plannedTime = block.plannedTime;
       data.plannedDuration = block.duration;
     }
-    if (attachment && canAttach) data.attachmentId = attachment;
+    if (canAttach) data.attachmentIds = attachments;
     if (habit === 'iNote') {
       data.noteMode = noteMode;
       data.digitalNotes = noteMode === 'digital';
@@ -151,7 +154,7 @@ export default function HabitForm({
       .filter((k) => k.startsWith('care'))
       .forEach((k) => delete data[k]);
     try {
-      if (!draft && requiredUpload && !data.attachmentId) throw Error(requiredUpload);
+      if (!draft && requiredUpload && !cardAttachmentIds(data).length) throw Error(requiredUpload);
       if (!draft && !cardWasAbsent(habit, data)) {
         if (fixed) {
           if (typeof data.completedOnTime !== 'boolean')
@@ -443,12 +446,11 @@ export default function HabitForm({
                     habit={habit}
                     subject={subject}
                     disabled={busy || !editable}
-                    attachment={attachment}
-                    onChange={setAttachment}
+                    attachments={attachments}
+                    onChange={setAttachments}
                     onUploading={setUploading}
                     label={uploadLabel}
                     required={Boolean(requiredUpload)}
-                    imageOnly={imageEvidence(habit)}
                   />
                 )}
                 {habit === 'iRate' && (
@@ -695,6 +697,16 @@ export default function HabitForm({
             {editable ? 'Submission window open' : 'Locked / read-only'} · {period} ·{' '}
             {state.timezone}
           </p>
+          {existing && <button type="button" className="text-button" disabled={busy || uploading ||
+            !cardChangeOpen(state.cardGrants, 'light', clock, state.timezone)} onClick={async () => {
+              if (!window.confirm('Remove this card entry?')) return;
+              setBusy(true);
+              try {
+                await act({ action: 'removeCardEntry', subject, habit, date, version: existing.version });
+                onSaved();
+              } catch (failure) { setError((failure as Error).message); }
+              finally { setBusy(false); }
+            }}>Remove card entry</button>}
           <button className="text-button" onClick={() => setUnlock(!unlock)}>
             Request Unlock
           </button>

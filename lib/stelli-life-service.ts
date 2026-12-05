@@ -1,6 +1,7 @@
+import { activeCardGrants, consumeCardGrant } from './card-update-grants';
+import { cardChangeOpen, cardUpdateOpen } from './card-update-policy';
 import { query, transaction } from './db.mjs';
 import { addDays, localClock } from './cards';
-import { iBlockWindowOpen } from './card-blocks';
 import { DAILY, validDay, weekStart } from './domain';
 import { audit, HttpError, token } from './security';
 import {
@@ -11,7 +12,7 @@ import {
   eventBalance, lifePolicy, lightStreaks, reconcileStreak, syncFragmentTotal, type LifePolicy,
 } from './stelli-rewards';
 import { configFor, lifeStreak, type ConfigVersion } from './stelli-streaks';
-import { lifeAdditionOpen, lifeChangeMode, lifeResetKey } from './stelli-life-rollout';
+import { lifeResetKey } from './stelli-life-rollout';
 
 export type ManagedCard = {
   id: string; life_type: string; start: string; ends: string | null; paused: boolean;
@@ -116,18 +117,6 @@ export async function lifeSnapshot(member: string, today: string, privateAllowed
   return data;
 }
 
-function unlessWindow(now: Date, zone: string) {
-  if (lifeChangeMode(now) !== 'open' && !iBlockWindowOpen(now, zone))
-    deny('StelliLife changes are open Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
-}
-function changeReason(raw: unknown, now: Date, zone: string) {
-  const mode = lifeChangeMode(now);
-  const reason = typeof raw === 'string' ? raw.trim() : '';
-  if (reason.length > 500) deny('Keep your reason under 500 characters.');
-  if (mode === 'justification' && !reason) deny('Enter a reason for changing this locked card.');
-  if (mode === 'previous') unlessWindow(now, zone);
-  return reason;
-}
 function validated<T>(fn: () => T): T {
   try { return fn(); } catch (e) { deny((e as Error).message); }
 }
@@ -184,6 +173,9 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
   if (subject.tag === 'StelliKids') deny('StelliLife commitments are available in iStellify.', 403);
   return transaction(async (db: any) => {
     await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [subject.id]);
+    const grants = await activeCardGrants(subject.id, db);
+    const canChange = cardChangeOpen(grants, 'life', now, zone);
+    const unlocked = cardUpdateOpen(grants, 'life', now);
     const ownId = typeof b.id === 'string' ? b.id : '';
     const card = ownId ? (await db.query(
       'SELECT id,life_type,archived,start_date::text AS start,life_end::text AS ends,life_paused AS paused,life_paused_from::text AS "pausedFrom" FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NOT NULL',
@@ -224,10 +216,8 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
         );
         return response('Draft saved. Confirm during the Sunday change window.');
       }
-      const existing = (await db.query('SELECT id FROM commitments WHERE member_id=$1 LIMIT 1', [subject.id])).rows.length > 0;
-      const reason = card ? changeReason(b.reason, now, zone) : '';
-      if (!card && !lifeAdditionOpen(now, zone, existing))
-        deny('Add cards on Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
+      if (!canChange) deny('Changes open Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
+      const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
       const revision = (versions[0]?.revision ?? 0) + 1;
       if (card && b.revision !== versions[0]?.revision) deny('This commitment changed. Reopen its configuration.', 409);
       let effective = prior && (prior.cadence === 'monthly' || config.cadence === 'monthly')
@@ -252,9 +242,10 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     if (!active) deny('This commitment is unavailable.', 404);
     if (b.action === 'lifeRemove' || b.action === 'lifePause') {
       if (b.action === 'lifeRemove') {
-        const reason = changeReason(b.reason, now, zone);
+        if (!canChange) deny('Changes open Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
+        const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
         if (card.ends && card.ends < today) deny('This commitment has already ended.', 409);
-        if (b.cancel !== true && lifeChangeMode(now) !== 'previous') {
+        if (b.cancel !== true) {
           await db.query('UPDATE commitments SET archived=true WHERE id=$1', [card.id]);
           await audit(actor.id, 'life.removal', card.id, { archived: true, ...(reason ? { reason } : {}) }, db);
           return response('Card removed. Past entries stay available.');
@@ -266,7 +257,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
         await audit(actor.id, 'life.removal', card.id, { ends, ...(reason ? { reason } : {}) }, db);
         return response(ends ? 'Removal saved. Past entries stay available.' : 'Scheduled removal canceled.');
       }
-      if (b.resume === true) unlessWindow(now, zone);
+      if (!canChange) deny('Changes open Sundays from 1:00 to 3:00 PM (' + zone + ').', 403);
       if (b.resume === true) {
         await db.query('UPDATE life_pauses SET end_day=$2 WHERE card_id=$1 AND end_day IS NULL', [card.id, today]);
       } else if (!card.paused) {
@@ -278,7 +269,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       return response(b.resume === true ? 'Commitment resumed.' : 'Commitment paused.');
     }
     const day = String(b.day);
-    if (!validDay(day)) deny('Choose a valid occurrence date.');
+    if (!validDay(day) || day > today) deny('Choose a valid occurrence date.');
     const candidate = configFor(versions, day);
     if (!candidate) deny('This commitment was not active then.');
     const period = lifePeriod(candidate.cadence, day);
@@ -297,7 +288,8 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     if (request && request === log?.data.request) return response('Activity already saved.', log.id);
     if (day < card.start || (card.ends && day > card.ends && !log) ||
         pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end)) ||
-        (!scheduled && !optionalEntry) || !lifeOpen(config, day, now, grace))
+        (!scheduled && !optionalEntry) ||
+        !(unlocked || (log?.status === 'confirmed' ? canChange : lifeOpen(config, day, now, grace))))
       deny('This occurrence is outside its logging window.', 403);
     if (log && Number(b.version) !== log.version) deny('This entry changed. Reopen it before saving.', 409);
     if (log && log.status !== 'draft' && b.draft) deny('A finalized entry can only be corrected.', 409);
@@ -319,6 +311,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       [id, subject.id, card.id, period, JSON.stringify(data), b.draft ? 'draft' : 'confirmed'],
     );
     if (!b.draft) {
+      if (unlocked) await consumeCardGrant(db, subject.id, 'life');
       const canReward = trackerFor(card.life_type) !== 'calories' || policy?.calorieReward === true;
       const eligible = result.achieved && scheduled && canReward;
       const amount = policy && day >= policy.effective ? policy.base : 0;

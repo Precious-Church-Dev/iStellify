@@ -1,5 +1,6 @@
 'use client';
 
+import { cardChangeOpen } from '@/lib/card-update-policy';
 import { useState } from 'react';
 import { Clock3 } from 'lucide-react';
 import {
@@ -7,7 +8,6 @@ import {
   displayBlockTime,
   fixedIBlock,
   iBlockUnlockHabit,
-  iBlockWindowOpen,
   type CommitmentBlock,
 } from '@/lib/card-blocks';
 import { localClock } from '@/lib/cards';
@@ -68,7 +68,7 @@ export default function IBlockPanel({
     (item: any) => item.status === 'approved' && Date.parse(item.expires_at) > clock.getTime(),
   );
   const pending = requests.some((item: any) => item.status === 'pending');
-  const editable = !block || approved || iBlockWindowOpen(clock, state.timezone);
+  const editable = !block || approved || cardChangeOpen(state.cardGrants, commitment ? 'life' : 'light', clock, state.timezone);
 
   async function submit(event: React.FormEvent<HTMLFormElement>, action: string) {
     event.preventDefault();

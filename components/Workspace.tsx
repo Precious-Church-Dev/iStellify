@@ -1,4 +1,10 @@
 'use client';
+import StelliCheck from './StelliCheck';
+import { CHECK_LABELS, checkSections, checkWorkSections, type CheckSection } from '@/lib/stelli-check';
+import CardUnlockControls from './CardUnlockControls';
+import { cardChangeOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
+import { cardAttachmentIds } from '@/lib/card-attachments';
+import AttachmentList from './AttachmentList';
 import WeeklyCard from './WeeklyCard';
 import PhysicalCard from './PhysicalCard';
 import { FLEXIBLE_PHYSICAL_CARDS, REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS } from '@/lib/prd223';
@@ -63,7 +69,6 @@ import StelliCompanion from './StelliCompanion';
 import MemberAvatar from './MemberAvatar';
 import { InstallControl } from './Pwa';
 import { resolveMascotMood } from '@/lib/stelli-mascot';
-import { iBlockWindowOpen } from '@/lib/card-blocks';
 import {
   MODULES,
   landingModule,
@@ -161,7 +166,9 @@ function SimpleForm({
 export default function Workspace() {
   const [state, setState] = useState<any>(null),
     [view, setView] = useState('home'),
+    [checkSection, setCheckSection] = useState<CheckSection>('care'),
     [activeModule, setActiveModule] = useState<ModuleId | null>(null),
+    [liveGrants, setLiveGrants] = useState<{ id: string; grants: CardUpdateGrant[] }>(),
     [now, setNow] = useState(() => new Date()),
     [date, setDate] = useState(''),
     [subject, setSubject] = useState(''),
@@ -191,6 +198,7 @@ export default function Workspace() {
       }
       if (!r.ok) throw new Error(b.error);
       setState(b);
+      setLiveGrants({ id: b.subject.id, grants: b.cardGrants });
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -209,6 +217,31 @@ export default function Workspace() {
     };
   }, []);
   const clock = localClock(now, state?.profile?.timezone);
+  const currentSubject = state?.subject?.id;
+  useEffect(() => {
+    if (!currentSubject) return;
+    let controller: AbortController | undefined;
+    async function syncGrants() {
+      if (document.hidden) return;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = controller.signal;
+      try {
+        const result = await fetch('/api/card-updates?' + new URLSearchParams({ subject: currentSubject }), { signal });
+        if (result.ok) {
+          const grants = await result.json();
+          if (!signal.aborted) setLiveGrants({ id: currentSubject, grants });
+        }
+      } catch {}
+    }
+    const timer = window.setInterval(syncGrants, 4000);
+    window.addEventListener('focus', syncGrants);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncGrants);
+      controller?.abort();
+    };
+  }, [currentSubject]);
   const progressDay = state?.dailyProgress?.day;
   useEffect(() => {
     if (progressDay && progressDay !== clock.day) refresh();
@@ -313,7 +346,7 @@ export default function Workspace() {
         )}
       </div>
     );
-  const s = state,
+  const s = { ...state, cardGrants: liveGrants?.id === state.subject.id ? liveGrants?.grants : state.cardGrants },
     u = s.user,
     kids = s.subject.tag === 'StelliKids',
     activeDate = date || s.today;
@@ -332,6 +365,8 @@ export default function Workspace() {
       (h) => WEEKLY.includes(h) && entry(h) && entry(h).status !== 'draft',
     ).length;
   const moduleId = activeModule || landingModule(u.tag);
+  const allowedChecks = checkSections(u, s.roleScope);
+  const workChecks = checkWorkSections(u, s.roleScope);
   const moduleInfo = MODULES.find((m) => m.id === moduleId)!;
   const reviewStage = (reviewing?.review_stages as ReviewStage[] | undefined)?.find(
     (stage) =>
@@ -399,8 +434,15 @@ export default function Workspace() {
                 : 'admin',
     );
   }
+  function openCheck(section: CheckSection) {
+    if (!allowedChecks.includes(section)) return;
+    openModule('church');
+    setCheckSection(section);
+    setView('check');
+  }
   const sectionName =
-    view === 'notifications'
+    view === 'check' ? CHECK_LABELS[checkSection]
+    : view === 'notifications'
       ? 'Notifications'
       : view === 'review'
         ? moduleId === 'care'
@@ -464,8 +506,19 @@ export default function Workspace() {
       <aside className={'sidebar ' + (menu ? 'open' : '')}>
         <Brand />
         <div className="church-label">PRECIOUS CHURCH</div>
+        {workChecks.length > 0 && <div className="minister-task-nav">
+          <div className="nav-caption">MINISTRY TASKS</div>
+          <nav aria-label="Ministry tasks">
+            {workChecks.map((section) => <button type="button" key={section}
+              className={view === 'check' && checkSection === section ? 'active' : ''}
+              aria-current={view === 'check' && checkSection === section ? 'page' : undefined}
+              onClick={() => openCheck(section)}>
+              <ShieldCheck size={17} /><span>{CHECK_LABELS[section]}</span>
+            </button>)}
+          </nav>
+        </div>}
         <div className="nav-caption">CHURCH MODULES</div>
-        <nav>
+        <nav aria-label="Church modules">
           {navigation.map(([key, label, Icon]: any) => (
             <button
               key={key}
@@ -556,11 +609,16 @@ export default function Workspace() {
           <div className="page-heading">
             <div>
               <span className="eyebrow">
-                {kids ? 'LITTLE STEPS, BRIGHT STARS' : 'A LITTLE GROWTH, EVERY DAY'}
+                {view === 'check' ? 'STELLICHURCH' : kids ? 'LITTLE STEPS, BRIGHT STARS' : 'A LITTLE GROWTH, EVERY DAY'}
               </span>
               <h1>{sectionName}</h1>
               <p className="muted">
-                {view === 'home'
+                {view === 'check'
+                  ? (checkSection === 'tithes' ? 'Review and verify weekly giving summaries.'
+                    : checkSection === 'share' ? 'Review monthly iShare submissions.'
+                      : checkSection === 'family' ? 'Review weekly iRead and iPray activity.'
+                        : 'Review weekly iSpeak, iNote, iPraise, iRate, and iCare activity.')
+                  : view === 'home'
                   ? 'Make space for faith, purpose, and the people around you.'
                   : view === 'light'
                     ? 'Plan your time, complete your activity, and log your growth.'
@@ -570,7 +628,7 @@ export default function Workspace() {
               </p>
             </div>
             {!(kids && view === 'home') &&
-              !['admin', 'settings', 'kids', 'notifications'].includes(view) && (
+              !['admin', 'settings', 'kids', 'notifications', 'check'].includes(view) && (
                 <label className="date-picker">
                   <CalendarDays size={17} />
                   <input
@@ -642,12 +700,33 @@ export default function Workspace() {
                 onWeeklyRate={() => openHabit('iRate')}
               />
             )}
+          {((view === 'ministry' && (moduleId === 'care' || moduleId === 'share')) || view === 'tithes') &&
+            workChecks.includes(view === 'tithes' ? 'tithes' : moduleId === 'care' ? 'care' : 'share') && (
+              <section className="panel minister-task-link">
+                <div>
+                  <h2>Verification work</h2>
+                  <p className="muted">{view === 'tithes' ? 'Review weekly giving summaries for your audit scope.'
+                    : moduleId === 'care' ? 'Verify weekly activity for members in your assigned scope.'
+                      : 'Verify monthly iShare submissions for your assigned members.'}</p>
+                </div>
+                <button type="button" className="button primary" onClick={() =>
+                  openCheck(view === 'tithes' ? 'tithes' : moduleId === 'care' ? 'care' : 'share')}>
+                  Open {CHECK_LABELS[view === 'tithes' ? 'tithes' : moduleId === 'care' ? 'care' : 'share']}
+                </button>
+              </section>
+            )}
           {['care', 'share', 'church'].includes(moduleId) && view === 'ministry' && (
             <MinistryModule
               module={moduleId as 'care' | 'share' | 'church'}
               state={s}
               onReview={() => go('review')}
+              onCheck={moduleId === 'church' && allowedChecks.length
+                ? () => openCheck(workChecks[0] ?? allowedChecks[0]) : undefined}
             />
+          )}
+          {view === 'check' && allowedChecks.includes(checkSection) && (
+            <StelliCheck sections={allowedChecks} section={checkSection} onSection={openCheck}
+              admin={u.roles.includes('admin')} />
           )}
           {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
           {view === 'light' && (
@@ -729,7 +808,7 @@ export default function Workspace() {
                       </p>
                       <button
                         className="text-button"
-                        disabled={!iBlockWindowOpen(now, s.timezone)}
+                        disabled={!cardChangeOpen(s.cardGrants, 'life', now, s.timezone)}
                         onClick={() =>
                           act({
                             action: 'archiveCommitment',
@@ -1068,6 +1147,7 @@ export default function Workspace() {
               )}
               {adminTab === 'exceptions' && (
                 <section className="panel">
+                  <CardUnlockControls groups={s.admin.groups} grants={s.admin.cardGrants} act={act} />
                   <h2>Allow a period correction</h2>
                   <p className="muted">
                     Give one member 24 hours to enter or correct a closed spiritual activity period.
@@ -1145,6 +1225,8 @@ export default function Workspace() {
                             <td>
                               <strong>{m.name}</strong>
                               <small>{m.pcm}</small>
+                              {m.active && <button type="button" className="text-button"
+                                onClick={() => setModal({ cardUnlock: m })}>Unlock Card Updates</button>}
                             </td>
                             <td>{m.tag}</td>
                             <td>
@@ -1532,7 +1614,7 @@ export default function Workspace() {
       {physicalCommitment && (
         <PhysicalCard commitment={physicalCommitment}
           existing={entry(physicalCommitment.id, physicalCommitment.frequency)} day={activeDate}
-          today={s.today} subject={s.subject.id} act={act} onClose={() => setModal(null)} />
+          zone={s.timezone} grants={s.cardGrants} now={now} subject={s.subject.id} act={act} onClose={() => setModal(null)} />
       )}
       {modal?.habit && !physicalCommitment &&
         (DAILY.includes(modal.habit) || s.commitments.some((c: any) => c.id === modal.habit)) && (
@@ -1586,19 +1668,6 @@ export default function Workspace() {
             <EntryDetails log={reviewing} />
             {SERVANT_VERIFIED_CARDS.includes(reviewing.habit) && (
               <p>{reviewing.servant_confirmations ?? 0} of {reviewing.servant_review_target ?? REQUIRED_SERVANT_REVIEWS} servant confirmations</p>
-            )}
-            {reviewing.data.attachmentId && (
-              <a
-                href={'/api/attachments?id=' + reviewing.data.attachmentId + '&preview=true'}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <img
-                  style={{ maxWidth: 250, maxHeight: 220, objectFit: 'contain' }}
-                  src={'/api/attachments?id=' + reviewing.data.attachmentId + '&preview=true'}
-                  alt="Handwritten notes preview"
-                />
-              </a>
             )}
             {reviewStage ? (
               <SimpleForm
@@ -1674,6 +1743,12 @@ export default function Workspace() {
             </button>
           </section>
         </div>
+      )}
+      {modal?.cardUnlock && s.admin && (
+        <div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="Unlock Card Updates">
+          <CardUnlockControls member={modal.cardUnlock} groups={[]} grants={s.admin.cardGrants} act={act} />
+          <button type="button" className="button secondary" onClick={() => setModal(null)}>Close</button>
+        </section></div>
       )}
       {modal?.access && (
         <div className="modal-backdrop">
@@ -1843,7 +1918,7 @@ function EntryDetails({ log }: { log: any }) {
   return (
     <div className="entry-details">
       {Object.entries(d)
-        .filter(([k]) => !['amounts', 'attachmentId'].includes(k))
+        .filter(([k]) => !['amounts', 'attachmentId', 'attachmentIds'].includes(k))
         .map(([k, v]) => (
           <div key={k}>
             <span>{k.replace(/([A-Z])/g, ' $1')}</span>
@@ -1868,17 +1943,7 @@ function EntryDetails({ log }: { log: any }) {
           ))}
         </div>
       )}
-      {log.attachment_drive_url && (
-        <a className="text-button" href={log.attachment_drive_url} target="_blank" rel="noreferrer">
-          Open notes in church Google Drive
-        </a>
-      )}
-      {d.attachmentId && (
-        <a className="button secondary" href={'/api/attachments?id=' + d.attachmentId}>
-          <Download size={17} />
-          Download attached notes
-        </a>
-      )}
+      <AttachmentList ids={cardAttachmentIds(d)} />
     </div>
   );
 }
