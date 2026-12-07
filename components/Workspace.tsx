@@ -66,6 +66,7 @@ import MemberOverview from './MemberOverview';
 import PersonalSections from './PersonalSections';
 import MinistryModule from './MinistryModule';
 import ChurchFinance from './ChurchFinance';
+import { IDLE_TIMEOUT_MINUTES, IDLE_TIMEOUT_MS } from '@/lib/session-policy';
 import StelliCompanion from './StelliCompanion';
 import MemberAvatar from './MemberAvatar';
 import { InstallControl } from './Pwa';
@@ -268,7 +269,7 @@ export default function Workspace() {
     const activity = (e: Event) => {
       if (!e.isTrusted) return;
       const now = Date.now();
-      if (now - lastActivity.current >= 300000) {
+      if (now - lastActivity.current >= IDLE_TIMEOUT_MS) {
         expire();
         return;
       }
@@ -295,7 +296,7 @@ export default function Workspace() {
     };
     window.addEventListener('istelli-upload-activity', uploadActivity);
     const interval = setInterval(() => {
-      if (Date.now() - lastActivity.current >= 300000) expire();
+      if (Date.now() - lastActivity.current >= IDLE_TIMEOUT_MS) expire();
     }, 1000);
     return () => {
       clearInterval(interval);
@@ -1000,7 +1001,7 @@ export default function Workspace() {
                 <h3 className="spaced">Your privacy</h3>
                 <p className="muted">
                   Your personal notes stay private. Relevant entries are available only to assigned
-                  reviewers. Sessions end after five minutes of inactivity.
+                  reviewers. Sessions end after {IDLE_TIMEOUT_MINUTES} minutes of inactivity.
                 </p>
               </section>
             </div>

@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { cookies } from 'next/headers';
 import { query } from './db.mjs';
 import type { Person, Membership } from './domain';
+import { IDLE_TIMEOUT_MINUTES } from './session-policy';
 const derive = promisify(scrypt);
 export const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export const token = () => randomBytes(32).toString('hex');
@@ -48,8 +49,8 @@ export async function currentUser(request?: Request): Promise<Person | null> {
       : /^Bearer ([\da-f]{64})$/i.exec(authorization)?.[1];
   if (!key) return null;
   const result = await query(
-    `SELECT m.id,m.pcm,m.name,m.nickname,m.tag,m.roles,m.active,m.spiritual_state,m.password_change_required FROM sessions s JOIN members m ON m.id=s.member_id WHERE s.token_hash=$1 AND s.last_active>now()-interval '5 minutes' AND s.created_at>now()-interval '12 hours' AND m.active=true`,
-    [digest(key)],
+    `SELECT m.id,m.pcm,m.name,m.nickname,m.tag,m.roles,m.active,m.spiritual_state,m.password_change_required FROM sessions s JOIN members m ON m.id=s.member_id WHERE s.token_hash=$1 AND s.last_active>now()-make_interval(mins => $2::integer) AND s.created_at>now()-interval '12 hours' AND m.active=true`,
+    [digest(key), IDLE_TIMEOUT_MINUTES],
   );
   return (result.rows[0] as Person) || null;
 }

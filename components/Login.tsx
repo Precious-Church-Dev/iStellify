@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, LockKeyhole, ShieldCheck, Star } from 'lucide-react';
 import Mascot from './Mascot';
 import Brand from './Brand';
+import { IDLE_TIMEOUT_MINUTES } from '@/lib/session-policy';
 export default function Login({ needsSetup }: { needsSetup: boolean }) {
   const [mode, setMode] = useState(needsSetup ? 'setup' : 'login'),
     [busy, setBusy] = useState(false),
@@ -221,7 +222,7 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
             <span>
               A private space for your church community.
               <br />
-              Sessions end after 5 minutes of inactivity.
+              Sessions end after {IDLE_TIMEOUT_MINUTES} minutes of inactivity.
             </span>
           </div>
           <p className="fine-print">
