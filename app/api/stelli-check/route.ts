@@ -76,7 +76,8 @@ export async function POST(request: Request) {
         throw new HttpError(400, 'Choose an activity to verify.');
       const period = periodFor(section, body.period);
       await transaction((db: { query: typeof query }) =>
-        verifyActivity(db, user, section, period, body.member, body.habit, body.group));
+        verifyActivity(db, user, section, period, body.member, body.habit, body.group,
+          Number.isInteger(body.evidenceVersion) ? body.evidenceVersion : undefined));
     }
     return Response.json({ ok: true });
   } catch (error) { return errorResponse(error); }

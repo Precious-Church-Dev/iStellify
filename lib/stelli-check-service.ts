@@ -12,7 +12,7 @@ type Db = { query: typeof query };
 type CheckLog = {
   id: string; member_id: string; habit: string; period: string; version: number; status: string;
   group_ids: string[];
-  data: { attachmentIds?: unknown; attachmentId?: unknown; amounts?: Record<string, unknown> };
+  data: { attachmentIds?: unknown; attachmentId?: unknown; answer?: unknown; amounts?: Record<string, unknown> };
 };
 type CheckMember = { id: string; pcm: string; name: string; groups: Membership[] };
 
@@ -51,7 +51,8 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
   const end = section === 'family' ? addDays(period, 6) : period;
   const result = await db.query(
     `SELECT id,member_id,habit,period,version,status,group_ids,
-        jsonb_build_object('attachmentIds',data->'attachmentIds','attachmentId',data->>'attachmentId') AS data
+        jsonb_build_object('attachmentIds',data->'attachmentIds','attachmentId',data->>'attachmentId',
+          'answer',CASE WHEN habit='iSpeak' THEN data->>'answer' END) AS data
      FROM logs WHERE habit=ANY($1::text[]) AND period BETWEEN $2 AND $3
        AND member_id=ANY($4::text[]) AND status<>'draft' AND NOT removed ORDER BY period,id`,
     [CHECK_ACTIVITIES[section], period, end, members],
@@ -76,8 +77,12 @@ export async function activitySnapshot(
     checkLogs(db, section, period, ids, group),
     db.query(`SELECT member_id,habit,count(*) FILTER (WHERE group_id=$5)::int AS total,
       bool_or(verifier_id=$3 AND group_id IS NOT NULL) AS voted
-      FROM stelli_check_votes WHERE period=$1 AND member_id=ANY($2::text[]) AND habit=ANY($4::text[])
+      FROM stelli_check_votes v WHERE period=$1 AND member_id=ANY($2::text[]) AND habit=ANY($4::text[])
         AND (group_id=$5 OR verifier_id=$3)
+        AND (habit NOT IN ('iNote','iSpeak') OR EXISTS (
+          SELECT 1 FROM logs l WHERE l.member_id=v.member_id AND l.habit=v.habit AND l.period=v.period
+          AND NOT l.removed AND l.version=v.evidence_version
+        ))
       GROUP BY member_id,habit`, [period, ids, user.id, CHECK_ACTIVITIES[section], group.group_id]),
   ]);
   const members = people.map((person) => ({
@@ -104,6 +109,10 @@ export async function activitySnapshot(
         submitted: entries.length, progress, target: access.target,
         canVerify: access.verify && Boolean(entries.length) && !vote?.voted && progress < access.target,
         attachments: entries.flatMap((log) => cardAttachmentIds(log.data)),
+        answers: habit === 'iSpeak' && (access.verify || user.id === id)
+          ? entries.flatMap((log) => typeof log.data.answer === 'string' && log.data.answer.trim()
+            ? [log.data.answer] : []) : [],
+        evidenceVersion: entries.length === 1 ? entries[0].version : null,
       };
     }));
   return { rows, elevatedShare };
@@ -111,6 +120,7 @@ export async function activitySnapshot(
 
 export async function verifyActivity(
   db: Db, user: Person, section: ActivitySection, period: string, member: string, habit: string, groupId: string,
+  evidenceVersion?: number,
 ) {
   const groups = await checkMemberships(db, [user.id, member], true);
   const scope = groups.get(user.id) ?? [];
@@ -122,20 +132,28 @@ export async function verifyActivity(
   const result = await db.query('SELECT id FROM members WHERE id=$1 AND active FOR NO KEY UPDATE', [member]);
   if (!result.rows.length) throw new HttpError(404, 'This member is unavailable.');
   const logs = await checkLogs(db, section, period, [member], group);
-  if (!logs.some((log) => log.habit === habit)) throw new HttpError(409, 'There is no submission to verify in this group.');
+  const entry = logs.find((log) => log.habit === habit);
+  if (!entry) throw new HttpError(409, 'There is no submission to verify in this group.');
+  if (evidenceVersion !== undefined && evidenceVersion !== entry.version)
+    throw new HttpError(409, 'The submission changed. Reload and review the current evidence.');
+  const version = ['iNote', 'iSpeak'].includes(habit) ? entry.version : null;
   const votes = await db.query(
     `SELECT verifier_id,group_id FROM stelli_check_votes WHERE member_id=$1 AND habit=$2 AND period=$3
-       AND (group_id=$4 OR verifier_id=$5)`, [member, habit, period, groupId, user.id],
+       AND (group_id=$4 OR verifier_id=$5) AND ($6::integer IS NULL OR evidence_version=$6)`,
+    [member, habit, period, groupId, user.id, version],
   );
   const typedVotes = votes.rows as { verifier_id: string; group_id: string | null }[];
   if (typedVotes.some((vote) => vote.verifier_id === user.id && vote.group_id !== null))
     throw new HttpError(409, 'You already verified this item for the selected period.');
   if (typedVotes.filter((vote) => vote.group_id === groupId).length >= access.target)
     throw new HttpError(409, 'This item is already verified for the selected group.');
-  await db.query(`INSERT INTO stelli_check_votes(member_id,habit,period,verifier_id,group_id) VALUES($1,$2,$3,$4,$5)
-    ON CONFLICT(member_id,habit,period,verifier_id) DO UPDATE SET group_id=excluded.group_id
-    WHERE stelli_check_votes.group_id IS NULL`, [member, habit, period, user.id, groupId]);
-  await audit(user.id, 'stelliCheck.verify', member, { habit, period, group: groupId }, db);
+  await db.query(`INSERT INTO stelli_check_votes(member_id,habit,period,verifier_id,group_id,evidence_version)
+    VALUES($1,$2,$3,$4,$5,$6)
+    ON CONFLICT(member_id,habit,period,verifier_id) DO UPDATE SET
+    group_id=excluded.group_id,evidence_version=excluded.evidence_version
+    WHERE stelli_check_votes.group_id IS NULL OR stelli_check_votes.evidence_version IS DISTINCT FROM excluded.evidence_version`,
+    [member, habit, period, user.id, groupId, version]);
+  await audit(user.id, 'stelliCheck.verify', member, { habit, period, group: groupId, evidenceVersion: version }, db);
 }
 
 const financialKeys = ['gift', 'offering', 'tithes', 'bob', 'net'] as const;

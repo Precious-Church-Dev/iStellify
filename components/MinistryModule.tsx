@@ -1,5 +1,6 @@
 'use client';
 import { CHECK_LABELS, type CheckSection } from '@/lib/stelli-check';
+import { CHURCH_MEDIA_FRAGMENTS, churchMediaEmbed } from '@/lib/church-media';
 import { useEffect, useState } from 'react';
 import {
   Check,
@@ -29,8 +30,8 @@ const shareTabs = [
   ['testimony', 'Testimonies'],
 ];
 const churchTabs = [
-  ['home', 'ChurchView'],
-  ['slides', 'ChurchSlide'],
+  ['view', 'StelliVid'],
+  ['slides', 'StelliSlide'],
   ['board', 'ChurchBoard'],
   ['dates', 'ChurchDates'],
   ['prayer', 'StelliPray'],
@@ -44,16 +45,18 @@ export default function MinistryModule({
   onReview,
   checkSections,
   onCheck,
+  onRefresh,
 }: {
   module: 'care' | 'share' | 'church';
   state: any;
   onReview: () => void;
   checkSections: CheckSection[];
   onCheck: (section: CheckSection) => void;
+  onRefresh: () => Promise<void>;
 }) {
   const [data, setData] = useState<any>(null),
     [group, setGroup] = useState(''),
-    [tab, setTab] = useState('home'),
+    [tab, setTab] = useState(module === 'church' ? 'view' : 'home'),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [version, setVersion] = useState(0),
@@ -61,7 +64,7 @@ export default function MinistryModule({
     [spinning, setSpinning] = useState(false);
   useEffect(() => {
     setGroup('');
-    setTab('home');
+    setTab(module === 'church' ? 'view' : 'home');
     setData(null);
     setPicked('');
   }, [module]);
@@ -127,6 +130,29 @@ export default function MinistryModule({
       setError((e as Error).message);
     }
   }
+  async function completeMedia(id: string, completed: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ministry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ module: 'church', action: 'completeMedia', id, completed }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      setData((current: any) => current && ({
+        ...current,
+        completedMedia: completed ? [...new Set([...current.completedMedia, id])]
+          : current.completedMedia.filter((item: string) => item !== id),
+      }));
+      await onRefresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const label =
     module === 'care' ? 'StelliCare' : module === 'share' ? 'StelliShare' : 'StelliChurch';
   if (!data)
@@ -144,7 +170,11 @@ export default function MinistryModule({
   const box = (kind: string) => {
     const entries = data.items.filter((i: any) => i.kind === kind);
     return entries.length ? (
-      entries.map((i: any) => (
+      entries.map((i: any) => {
+        const embed = module === 'church' && (kind === 'view' || kind === 'slides')
+          ? churchMediaEmbed(i.data.url, kind) : null;
+        const completed = data.completedMedia.includes(i.id);
+        return (
         <article className="ministry-entry" key={i.id}>
           <div>
             <span className="eyebrow">{kind}</span>
@@ -164,6 +194,18 @@ export default function MinistryModule({
               <CalendarDays size={14} />
               {i.data.date}
             </p>
+          )}
+          {embed && (
+            <div className="church-resource-player">
+              <iframe title={i.title} src={embed} loading="lazy" allow="fullscreen; encrypted-media; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />
+              <button type="button" className={completed ? 'button secondary' : 'button primary'}
+                disabled={busy} aria-pressed={completed} onClick={() => completeMedia(i.id, !completed)}>
+                {completed ? 'Completed · Mark as incomplete'
+                  : kind === 'view' ? 'Mark as watched' : 'Mark as reviewed'}
+              </button>
+              {!completed && <small>Earn {CHURCH_MEDIA_FRAGMENTS} Stellar Fragment.</small>}
+            </div>
           )}
           {i.data.url && /^https?:\/\//i.test(i.data.url) && (
             <a href={i.data.url} target="_blank" rel="noreferrer" className="text-button">
@@ -199,7 +241,8 @@ export default function MinistryModule({
               </label>
             )}
         </article>
-      ))
+        );
+      })
     ) : (
       <p className="muted">
         No{' '}
@@ -335,7 +378,7 @@ export default function MinistryModule({
                       ? 'iCareDash'
                       : module === 'share'
                         ? 'iShareDash'
-                        : 'ChurchView'}
+                        : 'StelliVid'}
                   </h2>
                   {module !== 'church' ? (
                     <div className="ministry-member-list">
@@ -383,21 +426,6 @@ export default function MinistryModule({
                   )}
                 </section>
               </div>
-              {module === 'church' && data.analytics.length > 0 && (
-                <section className="panel spaced">
-                  <span className="eyebrow">LEADERSHIP SECTION</span>
-                  <h2>Congregation activity</h2>
-                  <div className="church-summary-grid">
-                    {data.analytics.map((a: any) => (
-                      <div key={a.habit + a.status}>
-                        <strong>{a.count}</strong>
-                        <span>{a.habit}</span>
-                        <small>{a.status}</small>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
               {(data.leader || canPublish) && module !== 'church' && (
                 <section className="panel spaced leader-workspace">
                   <span className="eyebrow">
@@ -595,8 +623,9 @@ export default function MinistryModule({
                     )}
                     {['slides', 'view'].includes(tab) && (
                       <label>
-                        Resource URL
-                        <input type="url" name="url" placeholder="https://" />
+                        {tab === 'view' ? 'YouTube or Google Drive video link' : 'Google Slides or Google Drive link'}
+                        <input type="url" name="url" placeholder="https://" required />
+                        <small>Set sharing permissions so members can open the resource.</small>
                       </label>
                     )}
                     <label>
@@ -623,6 +652,21 @@ export default function MinistryModule({
                 </section>
               )}
             </>
+          )}
+          {module === 'church' && tab === 'view' && data.analytics.length > 0 && (
+            <section className="panel spaced">
+              <span className="eyebrow">LEADERSHIP SECTION</span>
+              <h2>Congregation activity</h2>
+              <div className="church-summary-grid">
+                {data.analytics.map((row: { habit: string; status: string; count: number }) => (
+                  <div key={row.habit + row.status}>
+                    <strong>{row.count}</strong>
+                    <span>{row.habit}</span>
+                    <small>{row.status}</small>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
         </>
       )}

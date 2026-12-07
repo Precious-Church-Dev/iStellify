@@ -203,18 +203,6 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
               <ArrowRight size={17} />
             </button>
           </form>
-          {mode === 'login' && (
-            <a
-              className="button secondary full google-signin"
-              href="/api/auth/google"
-              onClick={() => sessionStorage.setItem('istelli-greeting-pending', 'yes')}
-            >
-              <span className="google-g" aria-hidden="true">
-                G
-              </span>
-              Sign in with Google
-            </a>
-          )}
           {!needsSetup && (
             <button
               className="text-button"

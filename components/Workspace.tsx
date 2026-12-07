@@ -65,6 +65,7 @@ import Brand from './Brand';
 import MemberOverview from './MemberOverview';
 import PersonalSections from './PersonalSections';
 import MinistryModule from './MinistryModule';
+import ChurchFinance from './ChurchFinance';
 import StelliCompanion from './StelliCompanion';
 import MemberAvatar from './MemberAvatar';
 import { InstallControl } from './Pwa';
@@ -181,6 +182,7 @@ export default function Workspace() {
     [activation, setActivation] = useState<any>(null),
     [theme, setTheme] = useState('light'),
     [reviewing, setReviewing] = useState<any>(null),
+    [financeRevision, setFinanceRevision] = useState(0),
     [busyImport, setBusyImport] = useState(false);
   const lastActivity = useRef(Date.now()),
     lastHeartbeat = useRef(Date.now()),
@@ -347,7 +349,10 @@ export default function Workspace() {
       </div>
     );
   const s = { ...state, cardGrants: liveGrants?.id === state.subject.id ? liveGrants?.grants : state.cardGrants },
-    u = s.user,
+    u = { ...s.user, financeAuditor: (s.roleScope || s.scope).some((group: any) =>
+      ['care', 'finance'].includes(group.kind) && group.roles.includes('auditor')) },
+    accountRoles: string[] = u.accountRoles || [],
+    navigationUser = { ...u, roles: accountRoles },
     kids = s.subject.tag === 'StelliKids',
     activeDate = date || s.today;
   const allHabits = kids
@@ -387,7 +392,7 @@ export default function Workspace() {
             : true),
   );
   const navigation = MODULES.filter(
-    (m) => !['finance', 'admin'].includes(m.id) || moduleAllowed(m.id, u, s.children.length),
+    (m) => !['finance', 'admin'].includes(m.id) || moduleAllowed(m.id, navigationUser, s.children.length),
   ).map((m) => [
     m.id,
     m.label,
@@ -406,7 +411,7 @@ export default function Workspace() {
     )[m.id],
   ]);
   function openModule(id: ModuleId) {
-    if (!moduleAllowed(id, u, s.children.length)) return;
+    if (!moduleAllowed(id, navigationUser, s.children.length)) return;
     setActiveModule(id);
     setMenu(false);
     setReviewing(null);
@@ -512,12 +517,12 @@ export default function Workspace() {
             <button
               key={key}
               className={moduleId === key ? 'active' : ''}
-              disabled={!moduleAllowed(key as ModuleId, u, s.children.length)}
+              disabled={!moduleAllowed(key as ModuleId, navigationUser, s.children.length)}
               onClick={() => openModule(key as ModuleId)}
             >
               <Icon size={19} />
               <span>{label}</span>
-              {!moduleAllowed(key as ModuleId, u, s.children.length) && (
+              {!moduleAllowed(key as ModuleId, navigationUser, s.children.length) && (
                 <LockKeyhole size={11} className="module-lock" />
               )}
             </button>
@@ -696,6 +701,7 @@ export default function Workspace() {
               onReview={() => go('review')}
               checkSections={moduleId === 'church' ? allowedChecks : []}
               onCheck={openCheck}
+              onRefresh={refresh}
             />
           )}
           {view === 'check' && allowedChecks.includes(checkSection) && (
@@ -867,6 +873,14 @@ export default function Workspace() {
                   )}
                 </div>
               </section>
+              {(accountRoles.some((role) => ['admin', 'auditor'].includes(role)) ||
+                (s.roleScope || s.scope).some((group: any) => group.kind === 'care' && group.roles.includes('auditor'))) && (
+                <ChurchFinance day={activeDate} revision={financeRevision}
+                  groupAudit={accountRoles.includes('admin') || (s.roleScope || s.scope).some((group: any) =>
+                    group.kind === 'care' && group.roles.includes('auditor'))}
+                  churchAudit={accountRoles.some((role) => ['admin', 'auditor'].includes(role))}
+                  onReview={setReviewing} />
+              )}
               {(s.finance.length > 0 ||
                 (s.roleScope || s.scope).some((g: any) => g.roles.includes('auditor')) ||
                 u.roles.some((r: string) => ['admin', 'auditor', 'pastor'].includes(r))) && (
@@ -1658,6 +1672,7 @@ export default function Workspace() {
                     version: reviewing.version,
                     stage: reviewStage,
                   });
+                  if (reviewing.habit === 'iTithes') setFinanceRevision((value) => value + 1);
                   setReviewing(null);
                 }}
               >
@@ -1677,7 +1692,7 @@ export default function Workspace() {
                       name="received"
                       min="0"
                       required
-                      defaultValue={(reviewing.data.amounts.net / 100).toFixed(2)}
+                      defaultValue={((reviewing.data.amounts?.net ?? 0) / 100).toFixed(2)}
                     />
                   </label>
                 )}

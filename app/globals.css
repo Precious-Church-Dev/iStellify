@@ -4237,3 +4237,10 @@ td .text-button {
 @media (max-width: 640px) {
   .life-week { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+.church-finance { display: grid; gap: 1rem; margin-block: 1rem; }
+.church-finance form { margin-block-start: 1rem; }
+.church-finance td small { display: block; white-space: pre-wrap; }
+.church-resource-player { display: grid; justify-items: start; gap: .75rem; margin-block: 1rem; }
+.church-resource-player iframe { aspect-ratio: 16 / 9; width: min(100%, 960px); border: 0; border-radius: .75rem; background: #172535; }
+.review-answer { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 42rem; }

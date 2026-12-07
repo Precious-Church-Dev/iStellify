@@ -1,7 +1,8 @@
 import { DAILY, MONTHLY, WEEKLY } from './domain.ts';
 import { RESTRICTED_ATTACHMENT_CARDS } from './prd223.ts';
 
-export const UPLOAD_CARDS = [...DAILY, ...WEEKLY, ...MONTHLY, 'StelliLife'].filter(acceptsAttachment);
+export const CHURCH_EXPENSE_UPLOAD = 'StelliChurchExpense';
+export const UPLOAD_CARDS = [...DAILY, ...WEEKLY, ...MONTHLY, 'StelliLife', CHURCH_EXPENSE_UPLOAD].filter(acceptsAttachment);
 
 export function uploadDestinationKey(card: string) {
   return 'uploads.destination:' + card;

@@ -1,7 +1,9 @@
-import { query } from '@/lib/db.mjs';
+import { query, transaction } from '@/lib/db.mjs';
 import { requireUser, memberships, sameOrigin, HttpError, token, audit } from '@/lib/security';
 import { leadsMinistry, readsMinistryItem } from '@/lib/ministry-access';
 import { churchDate, weekStart } from '@/lib/domain';
+import { CHURCH_MEDIA_FRAGMENTS, churchMediaEmbed } from '@/lib/church-media';
+import { eventBalance, syncFragmentTotal } from '@/lib/stelli-rewards';
 export const dynamic = 'force-dynamic';
 const KINDS: Record<string, string[]> = {
   care: ['icebreaker', 'assignment', 'prayer', 'task', 'session'],
@@ -41,6 +43,9 @@ export async function GET(req: Request) {
       )
     ).rows;
     const items = all.filter((i: any) => readsMinistryItem(u, c.scope, i));
+    const completedMedia = module === 'church' ? (await query(
+      'SELECT item_id FROM church_media_completion WHERE member_id=$1', [u.id],
+    )).rows.map((row: { item_id: string }) => row.item_id) : [];
     const members = selected
       ? (
           await query(
@@ -76,6 +81,7 @@ export async function GET(req: Request) {
       members,
       testimonials,
       analytics,
+      completedMedia,
     });
   } catch (e) {
     return Response.json(
@@ -98,6 +104,32 @@ export async function POST(req: Request) {
       throw new HttpError(403, 'This group is outside your ministry scope.');
     const leader = leadsMinistry(u, c.scope, module, group),
       publisher = leader || u.roles.includes('admin');
+    if (b.action === 'completeMedia') {
+      if (module !== 'church' || typeof b.completed !== 'boolean')
+        throw new HttpError(400, 'Choose a church resource and completion status.');
+      const item = (await query(
+        "SELECT * FROM ministry_items WHERE id=$1 AND module='church' AND group_id IS NULL AND kind IN ('view','slides')",
+        [String(b.id || '')],
+      )).rows[0];
+      if (!item || !readsMinistryItem(u, c.scope, item) || !churchMediaEmbed(item.data.url, item.kind))
+        throw new HttpError(404, 'This media item is unavailable.');
+      await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [u.id]);
+        if (b.completed) {
+          await db.query(
+            'INSERT INTO church_media_completion(member_id,item_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
+            [u.id, item.id],
+          );
+        } else {
+          await db.query('DELETE FROM church_media_completion WHERE member_id=$1 AND item_id=$2',
+            [u.id, item.id]);
+        }
+        await eventBalance(db, u.id, 'church-media:' + item.id, 'resource', 'completion',
+          b.completed, CHURCH_MEDIA_FRAGMENTS, 0);
+        await syncFragmentTotal(db, u.id);
+      });
+      return Response.json({ ok: true });
+    }
     if (b.action === 'state') {
       const old = (
         await query('SELECT * FROM ministry_items WHERE id=$1 AND module=$2', [b.id, module])
@@ -129,6 +161,9 @@ export async function POST(req: Request) {
       throw new HttpError(400, 'Choose an entry type and title.');
     if (!['prayer', 'counsel', 'help'].includes(kind) && !publisher)
       throw new HttpError(403, 'Your ministry leader manages this section.');
+    if (module === 'church' && (kind === 'view' || kind === 'slides') && !churchMediaEmbed(data.url, kind))
+      throw new HttpError(400, kind === 'view' ? 'Enter a YouTube or Google Drive video link.'
+        : 'Enter a Google Slides or Google Drive slide link.');
     if (JSON.stringify(data).length > 8000) throw new HttpError(400, 'This entry is too long.');
     const visibility = ['counsel', 'help'].includes(kind)
       ? 'private'

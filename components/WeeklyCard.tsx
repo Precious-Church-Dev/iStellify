@@ -499,6 +499,9 @@ export default function WeeklyCard({
             </p>
           </div>
         </div>
+        {existing(selected)?.correction_feedback && (
+          <p className="review-answer"><strong>Auditor feedback</strong> {existing(selected).correction_feedback}</p>
+        )}
         {error && (
           <p className="error" role="alert">
             {error}

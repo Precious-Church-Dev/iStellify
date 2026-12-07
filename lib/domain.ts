@@ -73,7 +73,7 @@ export type ReviewStage = 'leader' | 'groupAuditor' | 'churchAuditor';
 export function reviewStages(
   user: Person,
   scope: Membership[],
-  log: { member_id: string; habit: string; group_ids: string[] },
+  log: { member_id: string; habit: string; group_ids: string[]; care_tithe_group_id?: string },
 ): ReviewStage[] {
   if (user.id === log.member_id || !WEEKLY.concat(MONTHLY).includes(log.habit)) return [];
   const admin = user.roles.includes('admin');
@@ -81,8 +81,12 @@ export function reviewStages(
   if (log.habit === 'iTithes') {
     const stages: ReviewStage[] = [];
     const assignedFinance = assigned.some((s) => s.kind === 'finance' && s.roles.includes('auditor'));
-    if (admin || (assignedFinance && !user.roles.includes('auditor'))) stages.push('groupAuditor');
-    if (admin || (assignedFinance && user.roles.includes('auditor'))) stages.push('churchAuditor');
+    const assignedCare = scope.some((s) => s.kind === 'care' &&
+      s.group_id === log.care_tithe_group_id && s.roles.includes('auditor'));
+    if (admin || assignedCare || (assignedFinance && !user.roles.includes('auditor')))
+      stages.push('groupAuditor');
+    if (admin || ((assignedFinance || log.care_tithe_group_id) && user.roles.includes('auditor')))
+      stages.push('churchAuditor');
     return stages;
   }
   if (SERVANT_VERIFIED_CARDS.includes(log.habit))
@@ -103,11 +107,14 @@ export function canReview(
 export function canFinance(
   user: Person,
   scope: Membership[],
-  log: { member_id: string; group_ids: string[] },
+  log: { member_id: string; group_ids: string[]; care_tithe_group_id?: string | null },
 ) {
   return (
     user.id === log.member_id ||
     user.roles.includes('admin') ||
+    Boolean(log.care_tithe_group_id && (user.roles.includes('auditor') ||
+      scope.some((s) => s.kind === 'care' && s.group_id === log.care_tithe_group_id &&
+        s.roles.includes('auditor')))) ||
     scope.some((s) => s.kind === 'finance' && s.roles.includes('auditor') && log.group_ids.includes(s.group_id))
   );
 }

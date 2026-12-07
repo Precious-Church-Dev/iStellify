@@ -180,6 +180,7 @@ export function canDecideReview(
     status: string;
     timezone?: string;
     grace_expires_at?: string;
+    care_tithe_group_id?: string | null;
     reviewed_stages?: ReviewStage[];
     review_decisions?: Partial<Record<ReviewStage, string>>;
     own_review_stages?: ReviewStage[];
@@ -199,6 +200,8 @@ export function canDecideReview(
     !(servantReview && log.status === 'flagged')
   ) return false;
   const phase = reviewPhase(log.habit, log.period, stage, now, log.timezone || 'Asia/Manila');
+  if (log.habit === 'iTithes' && log.care_tithe_group_id && stage === 'groupAuditor')
+    return phase !== 'unavailable' && phase !== 'upcoming';
   const hasGrace = Date.parse(log.grace_expires_at || '') > now.getTime();
   return (
     phase === 'open' ||

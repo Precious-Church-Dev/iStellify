@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { linkToDriveFolder, UPLOAD_CARDS } from '@/lib/upload-destinations';
-import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
+import { CHURCH_EXPENSE_UPLOAD, linkToDriveFolder, UPLOAD_CARDS } from '@/lib/upload-destinations';
+import { ATTACHMENT_MAX_BYTES, uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 
 export default function UploadSettings({
   saved,
@@ -42,7 +42,8 @@ export default function UploadSettings({
           event.preventDefault();
           const values = new FormData(event.currentTarget);
           const link = values.get('link');
-          const maxFileBytes = Number(values.get('maxFileBytes'));
+          const maxFileBytes = card === CHURCH_EXPENSE_UPLOAD
+            ? ATTACHMENT_MAX_BYTES : Number(values.get('maxFileBytes'));
           setBusy(true);
           setError('');
           try {
@@ -87,8 +88,8 @@ export default function UploadSettings({
           <select
             name="maxFileBytes"
             key={card + ':' + saved[card]?.maxFileBytes}
-            defaultValue={uploadLimit(card, saved[card]?.maxFileBytes)}
-            disabled={busy}
+            defaultValue={card === CHURCH_EXPENSE_UPLOAD ? ATTACHMENT_MAX_BYTES : uploadLimit(card, saved[card]?.maxFileBytes)}
+            disabled={busy || card === CHURCH_EXPENSE_UPLOAD}
           >
             {UPLOAD_SIZE_OPTIONS.map((option) => (
               <option key={option.bytes} value={option.bytes}>
@@ -98,8 +99,9 @@ export default function UploadSettings({
           </select>
         </label>
         <p className="fine-print wide">
-          Larger files require a configured Drive destination. With an empty link, existing default
-          storage applies; database uploads remain limited to 2 MB.
+          {card === CHURCH_EXPENSE_UPLOAD
+            ? 'Receipts require a Shared drive folder and support files up to 10 MB.'
+            : 'Larger files require a configured Drive destination. With an empty link, existing default storage applies with a 2 MB database limit.'}
         </p>
         {error && (
           <p className="error wide" role="alert">

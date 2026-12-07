@@ -36,7 +36,12 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
     .toISOString()
     .slice(0, 10);
   const logs = await rows(
-    "SELECT l.*,(SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url FROM logs l WHERE member_id=$1 AND NOT removed AND period>=$2 AND period<=$3 ORDER BY updated_at DESC",
+    `SELECT l.*,
+      (SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url,
+      CASE WHEN l.habit='iTithes' AND l.status='flagged' THEN
+        (SELECT reason FROM reviews WHERE log_id=l.id AND version=l.version AND decision='flagged'
+         ORDER BY created_at DESC,id DESC LIMIT 1) END AS correction_feedback
+      FROM logs l WHERE member_id=$1 AND NOT removed AND period>=$2 AND period<=$3 ORDER BY updated_at DESC`,
     [subject.id, from, until],
   );
   const candidates = await rows(
@@ -132,6 +137,7 @@ export async function v21State(u: any, scope: any[], subject: any, day: string) 
       )[0] || null,
     user: {
       ...u,
+      accountRoles: u.roles,
       roles: [
         ...new Set([
           ...u.roles,

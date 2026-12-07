@@ -613,6 +613,9 @@ export async function POST(req: Request) {
       if (data.notes?.length > 12000 || data.answer?.length > 12000 || data.journal?.length > 12000)
         fail('Please keep notes under 12,000 characters.');
       const groups = await memberships(subject.id);
+      const titheCareGroups = groups.filter((group) => group.kind === 'care');
+      const titheCareGroup = habit === 'iTithes' && titheCareGroups.length === 1
+        ? titheCareGroups[0].group_id : null;
       const groupsForHabit = groups.filter((s) =>
         habit === 'iShare'
           ? s.kind === 'share'
@@ -639,7 +642,9 @@ export async function POST(req: Request) {
           [subject.id, habit, period],
         );
         const log = prior.rows[0];
-        if (!grace && !cardLogOpen(grants, type, habit, day, now, zone,
+        const titheCorrection = habit === 'iTithes' && log?.care_tithe_group_id &&
+          !log.removed && log.status === 'flagged' && !b.draft;
+        if (!titheCorrection && !grace && !cardLogOpen(grants, type, habit, day, now, zone,
           Boolean(log && !log.removed && log.status !== 'draft'), frequency))
           fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
         if (log && !log.removed && Number(b.version) !== log.version)
@@ -755,7 +760,7 @@ export async function POST(req: Request) {
           );
         } else
           await db.query(
-            'INSERT INTO logs(id,member_id,entered_by,habit,period,data,group_ids,status,required_servant_reviews) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+            'INSERT INTO logs(id,member_id,entered_by,habit,period,data,group_ids,status,required_servant_reviews,care_tithe_group_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
             [
               id,
               subject.id,
@@ -766,6 +771,7 @@ export async function POST(req: Request) {
               groupIds,
               status,
               requiredServantReviews,
+              titheCareGroup,
             ],
           );
         if (draft && log && log.status !== 'draft') {

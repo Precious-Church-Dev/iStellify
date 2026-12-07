@@ -141,6 +141,65 @@ CREATE TABLE IF NOT EXISTS fragment_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS fragment_events_member_idx ON fragment_events(member_id,card_id,reason,occurrence);
+CREATE TABLE IF NOT EXISTS church_media_completion (
+  member_id TEXT NOT NULL REFERENCES members(id),
+  item_id TEXT NOT NULL REFERENCES ministry_items(id),
+  completed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(member_id,item_id)
+);
+CREATE TABLE IF NOT EXISTS care_tithe_audits (
+  group_id TEXT NOT NULL REFERENCES groups(id),
+  period TEXT NOT NULL,
+  snapshot JSONB NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('submitted','correction','verified')),
+  group_reviewer TEXT NOT NULL REFERENCES members(id),
+  group_note TEXT NOT NULL DEFAULT '',
+  church_reviewer TEXT REFERENCES members(id),
+  church_note TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(group_id,period)
+);
+ALTER TABLE logs ADD COLUMN IF NOT EXISTS care_tithe_group_id TEXT REFERENCES groups(id);
+-- Freeze legacy assignments once. A member in multiple care groups needs an explicit assignment.
+WITH migrated AS (
+  INSERT INTO settings(key,value) VALUES ('care-tithe-group-backfill-v1','true')
+  ON CONFLICT DO NOTHING RETURNING key
+), sole_group AS (
+  SELECT m.member_id,min(g.id) AS group_id
+  FROM memberships m JOIN groups g ON g.id=m.group_id
+  WHERE g.kind='care' GROUP BY m.member_id HAVING count(*)=1
+)
+UPDATE logs l SET care_tithe_group_id=sg.group_id
+FROM sole_group sg, migrated
+WHERE l.habit='iTithes' AND l.member_id=sg.member_id AND l.care_tithe_group_id IS NULL;
+CREATE INDEX IF NOT EXISTS logs_care_tithe_period
+  ON logs(period,care_tithe_group_id) WHERE habit='iTithes';
+CREATE TABLE IF NOT EXISTS church_bob_requests (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES groups(id),
+  period TEXT NOT NULL,
+  requested_by TEXT NOT NULL REFERENCES members(id),
+  amount_cents BIGINT NOT NULL CHECK(amount_cents>0),
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','declined')),
+  reviewed_by TEXT REFERENCES members(id),
+  response TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  reviewed_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS church_bob_pending ON church_bob_requests(group_id,period) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS church_bob_group_period ON church_bob_requests(group_id,period);
+CREATE TABLE IF NOT EXISTS church_expenses (
+  id TEXT PRIMARY KEY,
+  expense_date DATE NOT NULL,
+  description TEXT NOT NULL,
+  amount_cents BIGINT NOT NULL CHECK(amount_cents>0),
+  receipt_name TEXT NOT NULL,
+  receipt_drive_id TEXT NOT NULL,
+  recorded_by TEXT NOT NULL REFERENCES members(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS church_expenses_by_date ON church_expenses(expense_date);
 CREATE TABLE IF NOT EXISTS life_streak_milestones (
   member_id TEXT NOT NULL REFERENCES members(id),
   card_id TEXT NOT NULL,
@@ -185,6 +244,10 @@ CREATE TABLE IF NOT EXISTS stelli_check_tithe_votes (
 -- Earlier church-wide approvals remain in the audit history with an empty group.
 ALTER TABLE stelli_check_tithe_votes DROP CONSTRAINT IF EXISTS stelli_check_tithe_votes_check;
 ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS group_id TEXT REFERENCES groups(id);
+ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS evidence_version INTEGER;
+UPDATE stelli_check_votes v SET evidence_version=l.version
+FROM logs l WHERE v.habit IN ('iNote','iSpeak') AND v.evidence_version IS NULL
+  AND l.member_id=v.member_id AND l.habit=v.habit AND l.period=v.period;
 CREATE INDEX IF NOT EXISTS stelli_check_votes_group_period ON stelli_check_votes(group_id,period,habit);
 
 -- Keep existing unlocks valid while requiring date selection for new historical grants.

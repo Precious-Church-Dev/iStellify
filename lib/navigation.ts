@@ -33,9 +33,10 @@ export function memberSections(kids: boolean) {
 }
 export function moduleAllowed(
   id: ModuleId,
-  user: { tag: string; roles: string[] },
+  user: { tag: string; roles: string[]; financeAuditor?: boolean },
   children: number,
 ) {
+  if (id === 'finance' && user.financeAuditor) return true;
   if (id === 'admin' || id === 'finance')
     return user.roles.some((r) => ['admin', 'auditor'].includes(r));
   if (id === 'individual') return user.tag !== 'StelliKids';

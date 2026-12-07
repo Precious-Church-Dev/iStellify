@@ -163,7 +163,7 @@ export async function GET(req: Request) {
     const metadata = params.get('metadata') === 'true';
     const r = await query(
       `SELECT a.id,a.owner_id,a.log_id,a.name,a.mime,a.drive_file_id${metadata ? '' : ',a.body'},
-        l.member_id,l.habit,l.group_ids,l.data,l.status
+        l.member_id,l.habit,l.group_ids,l.care_tithe_group_id,l.data,l.status,l.removed
         FROM attachments a LEFT JOIN logs l ON l.id=a.log_id WHERE a.id=$1`,
       [id],
     );
@@ -176,7 +176,7 @@ export async function GET(req: Request) {
     if (a.owner_id !== u.id && !g.rows.length) {
       const scope = a.log_id ? await memberships(u.id) : [];
       let allowed = false;
-      if (a.log_id && a.status !== 'draft' && cardAttachmentIds(a.data).includes(a.id)) {
+      if (a.log_id && !a.removed && a.status !== 'draft' && cardAttachmentIds(a.data).includes(a.id)) {
         allowed = a.habit === 'iTithes' ? canFinance(u, scope, a as any)
           : ['iNote', 'iSpeak'].includes(String(a.habit)) && canReview(u, scope, a as any);
         const section = checkActivitySection(String(a.habit));

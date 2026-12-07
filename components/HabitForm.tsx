@@ -86,7 +86,10 @@ export default function HabitForm({
     return () => clearInterval(t);
   }, []);
   const period = cardPeriod(habit, date);
+  const titheCorrection = habit === 'iTithes' && existing?.care_tithe_group_id &&
+    existing.status === 'flagged';
   const editable =
+    titheCorrection ||
     cardLogOpen(state.cardGrants, 'light', habit, date, clock, state.timezone,
       Boolean(existing && existing.status !== 'draft')) ||
     state.unlocks.some(
@@ -209,6 +212,9 @@ export default function HabitForm({
           automaticReview={SERVANT_VERIFIED_CARDS.includes(habit) && !state.scope.some(isFcgCareGroup)} />
         <IBlockPanel habit={habit} state={state} clock={clock} act={act} />
         <form onSubmit={submit}>
+          {existing?.correction_feedback && (
+            <p className="review-answer"><strong>Auditor feedback</strong> {existing.correction_feedback}</p>
+          )}
           <fieldset className="card-form-fields" disabled={!editable}>
             <div className="card-phase">
               <aside>iAct</aside>
@@ -674,7 +680,7 @@ export default function HabitForm({
                   </p>
                 )}
                 <div className="modal-actions">
-                  <button
+                  {!titheCorrection && <button
                     className="button secondary"
                     type="submit"
                     value="draft"
@@ -682,7 +688,7 @@ export default function HabitForm({
                     disabled={busy || uploading}
                   >
                     Save draft
-                  </button>
+                  </button>}
                   <button className="button primary" disabled={busy || uploading}>
                     <Check size={17} />
                     {busy ? 'Saving…' : 'Submit activity'}
@@ -694,7 +700,8 @@ export default function HabitForm({
         </form>
         <div className="card-unlock-bar">
           <p className="fine-print">
-            {editable ? 'Submission window open' : 'Locked / read-only'} · {period} ·{' '}
+            {titheCorrection ? 'Open for auditor-requested correction'
+              : editable ? 'Submission window open' : 'Locked / read-only'} · {period} ·{' '}
             {state.timezone}
           </p>
           {existing && <button type="button" className="text-button" disabled={busy || uploading ||

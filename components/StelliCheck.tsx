@@ -9,6 +9,7 @@ import AttachmentList from './AttachmentList';
 type Activity = {
   id: string; pcm: string; name: string; habit: string; familyId: string; family: string;
   submitted: number; progress: number; target: number; canVerify: boolean; attachments: string[];
+  answers: string[]; evidenceVersion: number | null;
 };
 type Finance = {
   signature: string; stage: 'group' | 'church' | null; canVerify: boolean;
@@ -197,10 +198,17 @@ export default function StelliCheck({ sections, section, onSection, onBack, admi
                 <td><span className={'badge ' + (row.submitted && row.progress >= row.target ? 'confirmed' : 'pending')}>
                   {indicator(row.progress, row.target, Boolean(row.submitted))}
                 </span></td>
-                <td><AttachmentList ids={row.attachments} /></td>
+                <td>
+                  <AttachmentList ids={row.attachments} />
+                  {row.answers.length > 0 && <details open>
+                    <summary>Read iSpeak answer</summary>
+                    {row.answers.map((answer, index) => <p className="review-answer" key={index}>{answer}</p>)}
+                  </details>}
+                  {row.habit === 'iNote' && row.submitted > 0 && !row.attachments.length && <small>No attachment submitted</small>}
+                </td>
                 <td>{row.canVerify && <button type="button" className="button secondary" disabled={Boolean(busy)}
                   aria-label={'Verify ' + row.habit + ' for ' + row.name}
-                  onClick={() => void update(key, { member: row.id, habit: row.habit })}>
+                  onClick={() => void update(key, { member: row.id, habit: row.habit, evidenceVersion: row.evidenceVersion })}>
                   {busy === key ? 'Verifying…' : 'Verify'}
                 </button>}</td>
               </tr>;
