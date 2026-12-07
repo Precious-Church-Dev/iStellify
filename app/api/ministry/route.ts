@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 const KINDS: Record<string, string[]> = {
   care: ['icebreaker', 'assignment', 'prayer', 'task', 'session'],
   share: ['assignment', 'prayer', 'task', 'strategy', 'session'],
-  church: ['slides', 'view', 'board', 'dates', 'prayer', 'counsel', 'help', 'goal', 'task'],
+  church: ['slides', 'view', 'song', 'board', 'dates', 'prayer', 'counsel', 'help', 'goal', 'task'],
 };
 async function context(user: any, module: string) {
   if (!KINDS[module]) throw new HttpError(400, 'Unknown module.');
@@ -77,6 +77,7 @@ export async function GET(req: Request) {
       selected,
       leader,
       publisher,
+      songPublisher: module === 'church' && u.roles.includes('admin'),
       items,
       members,
       testimonials,
@@ -159,11 +160,15 @@ export async function POST(req: Request) {
       data = b.data || {};
     if (!KINDS[module].includes(kind) || !title)
       throw new HttpError(400, 'Choose an entry type and title.');
+    if (kind === 'song' && !u.roles.includes('admin'))
+      throw new HttpError(403, 'Only administrators can add songs.');
     if (!['prayer', 'counsel', 'help'].includes(kind) && !publisher)
       throw new HttpError(403, 'Your ministry leader manages this section.');
     if (module === 'church' && (kind === 'view' || kind === 'slides') && !churchMediaEmbed(data.url, kind))
       throw new HttpError(400, kind === 'view' ? 'Enter a YouTube or Google Drive video link.'
         : 'Enter a Google Slides or Google Drive slide link.');
+    if (kind === 'song' && !churchMediaEmbed(data.url, 'view'))
+      throw new HttpError(400, 'Enter a YouTube or Google Drive song link.');
     if (JSON.stringify(data).length > 8000) throw new HttpError(400, 'This entry is too long.');
     const visibility = ['counsel', 'help'].includes(kind)
       ? 'private'

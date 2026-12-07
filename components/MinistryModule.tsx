@@ -32,6 +32,7 @@ const shareTabs = [
 const churchTabs = [
   ['view', 'StelliVid'],
   ['slides', 'StelliSlide'],
+  ['song', 'StelliSongs'],
   ['board', 'ChurchBoard'],
   ['dates', 'ChurchDates'],
   ['prayer', 'StelliPray'],
@@ -166,13 +167,13 @@ export default function MinistryModule({
     items = data.items.filter((i: any) => i.kind === tab),
     canPublish = data.publisher;
   const requests = ['prayer', 'counsel', 'help'].includes(tab),
-    allowEntry = requests || canPublish;
+    allowEntry = tab === 'song' ? data.songPublisher : requests || canPublish;
   const box = (kind: string) => {
     const entries = data.items.filter((i: any) => i.kind === kind);
     return entries.length ? (
       entries.map((i: any) => {
-        const embed = module === 'church' && (kind === 'view' || kind === 'slides')
-          ? churchMediaEmbed(i.data.url, kind) : null;
+        const embed = module === 'church' && ['view', 'slides', 'song'].includes(kind)
+          ? churchMediaEmbed(i.data.url, kind === 'slides' ? 'slides' : 'view') : null;
         const completed = data.completedMedia.includes(i.id);
         return (
         <article className="ministry-entry" key={i.id}>
@@ -199,17 +200,19 @@ export default function MinistryModule({
             <div className="church-resource-player">
               <iframe title={i.title} src={embed} loading="lazy" allow="fullscreen; encrypted-media; picture-in-picture"
                 referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />
-              <button type="button" className={completed ? 'button secondary' : 'button primary'}
-                disabled={busy} aria-pressed={completed} onClick={() => completeMedia(i.id, !completed)}>
-                {completed ? 'Completed · Mark as incomplete'
-                  : kind === 'view' ? 'Mark as watched' : 'Mark as reviewed'}
-              </button>
-              {!completed && <small>Earn {CHURCH_MEDIA_FRAGMENTS} Stellar Fragment.</small>}
+              {kind !== 'song' && <>
+                <button type="button" className={completed ? 'button secondary' : 'button primary'}
+                  disabled={busy} aria-pressed={completed} onClick={() => completeMedia(i.id, !completed)}>
+                  {completed ? 'Completed · Mark as incomplete'
+                    : kind === 'view' ? 'Mark as watched' : 'Mark as reviewed'}
+                </button>
+                {!completed && <small>Earn {CHURCH_MEDIA_FRAGMENTS} Stellar Fragment.</small>}
+              </>}
             </div>
           )}
           {i.data.url && /^https?:\/\//i.test(i.data.url) && (
             <a href={i.data.url} target="_blank" rel="noreferrer" className="text-button">
-              Open resource
+              {kind === 'song' ? 'Open song' : 'Open resource'}
               <ArrowRight size={14} />
             </a>
           )}
@@ -243,6 +246,8 @@ export default function MinistryModule({
         </article>
         );
       })
+    ) : kind === 'song' ? (
+      <p className="muted">No songs have been shared yet.</p>
     ) : (
       <p className="muted">
         No{' '}
@@ -573,7 +578,7 @@ export default function MinistryModule({
               {allowEntry && (
                 <section className="panel spaced">
                   <h2>
-                    {requests
+                    {tab === 'song' ? 'Add a song' : requests
                       ? 'Add your ' +
                         (tab === 'prayer'
                           ? 'prayer'
@@ -621,9 +626,10 @@ export default function MinistryModule({
                         ))}
                       </div>
                     )}
-                    {['slides', 'view'].includes(tab) && (
+                    {['slides', 'view', 'song'].includes(tab) && (
                       <label>
-                        {tab === 'view' ? 'YouTube or Google Drive video link' : 'Google Slides or Google Drive link'}
+                        {tab === 'slides' ? 'Google Slides or Google Drive link'
+                          : tab === 'view' ? 'YouTube or Google Drive video link' : 'YouTube or Google Drive song link'}
                         <input type="url" name="url" placeholder="https://" required />
                         <small>Set sharing permissions so members can open the resource.</small>
                       </label>
@@ -646,7 +652,7 @@ export default function MinistryModule({
                     )}
                     <button className="button primary" disabled={busy}>
                       <Check size={16} />
-                      {busy ? 'Saving…' : 'Save entry'}
+                      {busy ? 'Saving…' : tab === 'song' ? 'Share song' : 'Save entry'}
                     </button>
                   </form>
                 </section>
