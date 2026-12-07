@@ -537,19 +537,36 @@ export async function v21Action(
       String(b.details || '').length > 12000
     )
       deny('Enter an event name, valid date/time and details.');
+    const format = b.eventFormat ?? null;
+    if (format !== null && !['online', 'onsite', 'hybrid'].includes(format))
+      deny('Choose Online, Onsite, or Online and onsite.');
+    const venue = format === 'online' ? '' : typeof b.venue === 'string' ? b.venue.trim() : null;
+    let onlineUrl = format === 'onsite' ? '' : typeof b.onlineUrl === 'string' ? b.onlineUrl.trim() : null;
+    if ((venue?.length || 0) > 240 || (onlineUrl?.length || 0) > 2048)
+      deny('Shorten the venue or online meeting link.');
+    if (onlineUrl) {
+      let parsed: URL;
+      try { parsed = new URL(onlineUrl); } catch { deny('Enter a valid HTTPS online meeting link.'); }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
+        deny('Enter a valid HTTPS online meeting link.');
+      onlineUrl = parsed.href;
+    }
     const params = [
       String(b.name).trim(),
       new Date(b.startsAt).toISOString(),
       b.details || '',
       mediaUrl(b.mediaUrl),
+      format,
+      venue,
+      onlineUrl,
     ];
     const result = b.id
       ? await rows(
-          'UPDATE church_events SET name=$1,starts_at=$2,details=$3,media_url=$4,updated_at=now() WHERE id=$5 RETURNING id',
+          'UPDATE church_events SET name=$1,starts_at=$2,details=$3,media_url=$4,event_format=COALESCE($5,event_format),venue=COALESCE($6,venue),online_url=COALESCE($7,online_url),updated_at=now() WHERE id=$8 RETURNING id',
           [...params, b.id],
         )
       : await rows(
-          'INSERT INTO church_events(name,starts_at,details,media_url,owner_id) VALUES($1,$2,$3,$4,$5) RETURNING id',
+          "INSERT INTO church_events(name,starts_at,details,media_url,event_format,venue,online_url,owner_id) VALUES($1,$2,$3,$4,$5,COALESCE($6,''),COALESCE($7,''),$8) RETURNING id",
           [...params, u.id],
         );
     if (!result.length) deny('Event not found.', 404);

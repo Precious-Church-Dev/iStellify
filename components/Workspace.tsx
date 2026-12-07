@@ -683,7 +683,6 @@ export default function Workspace() {
           )}
           {view === 'cleanse' && <Baptism state={s} act={act} />}
           {moduleId === 'coach' && view === 'coach' && <Coach state={s} act={act} />}
-          {moduleId === 'church' && view === 'ministry' && <ChurchCalendar state={s} act={act} />}
           {coreModule &&
             (['stat', 'goals', 'save', 'best'].includes(view) || (kids && view === 'rate')) && (
               <PersonalSections
@@ -702,6 +701,7 @@ export default function Workspace() {
               checkSections={moduleId === 'church' ? allowedChecks : []}
               onCheck={openCheck}
               onRefresh={refresh}
+              churchCalendar={moduleId === 'church' ? <ChurchCalendar state={s} act={act} onRefresh={refresh} /> : undefined}
             />
           )}
           {view === 'check' && allowedChecks.includes(checkSection) && (

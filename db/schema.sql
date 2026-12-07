@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS church_events (
  id SERIAL PRIMARY KEY,name TEXT NOT NULL,starts_at TIMESTAMPTZ NOT NULL,details TEXT NOT NULL DEFAULT '',media_url TEXT NOT NULL DEFAULT '',
  images JSONB NOT NULL DEFAULT '[]',owner_id TEXT NOT NULL REFERENCES members(id),updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE church_events ADD COLUMN IF NOT EXISTS event_format TEXT CHECK(event_format IN ('online','onsite','hybrid'));
+ALTER TABLE church_events ADD COLUMN IF NOT EXISTS venue TEXT NOT NULL DEFAULT '';
+ALTER TABLE church_events ADD COLUMN IF NOT EXISTS online_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE coach_resources ADD COLUMN IF NOT EXISTS cover_body BYTEA;
 ALTER TABLE coach_resources ADD COLUMN IF NOT EXISTS cover_mime TEXT;
 CREATE TABLE IF NOT EXISTS event_images (id TEXT PRIMARY KEY,event_id INTEGER REFERENCES church_events(id) ON DELETE CASCADE,body BYTEA NOT NULL,mime TEXT NOT NULL,owner_id TEXT NOT NULL REFERENCES members(id));

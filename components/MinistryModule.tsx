@@ -34,7 +34,7 @@ const churchTabs = [
   ['slides', 'StelliSlide'],
   ['song', 'StelliSongs'],
   ['board', 'ChurchBoard'],
-  ['dates', 'ChurchDates'],
+  ['dates', 'StelliDates'],
   ['prayer', 'StelliPray'],
   ['counsel', 'StelliCounsel'],
   ['help', 'StelliHelp'],
@@ -47,6 +47,7 @@ export default function MinistryModule({
   checkSections,
   onCheck,
   onRefresh,
+  churchCalendar,
 }: {
   module: 'care' | 'share' | 'church';
   state: any;
@@ -54,6 +55,7 @@ export default function MinistryModule({
   checkSections: CheckSection[];
   onCheck: (section: CheckSection) => void;
   onRefresh: () => Promise<void>;
+  churchCalendar?: React.ReactNode;
 }) {
   const [data, setData] = useState<any>(null),
     [group, setGroup] = useState(''),
@@ -408,7 +410,7 @@ export default function MinistryModule({
                   )}
                 </section>
                 <section className="panel">
-                  <h2>{module === 'church' ? 'ChurchDates' : 'Next group session'}</h2>
+                  <h2>{module === 'church' ? 'StelliDates' : 'Next group session'}</h2>
                   {box(module === 'church' ? 'dates' : 'session')}
                   {canPublish && module !== 'church' && (
                     <form onSubmit={(e) => submit(e, 'session')}>
@@ -569,7 +571,14 @@ export default function MinistryModule({
               </div>
             </>
           )}
-          {!['home', 'wheel', 'testimony', 'task'].includes(tab) && (
+          {module === 'church' && tab === 'dates' && <>
+            {churchCalendar}
+            {items.length > 0 && <section className="panel">
+              <h3>Earlier date announcements</h3>
+              {box('dates')}
+            </section>}
+          </>}
+          {!['home', 'wheel', 'testimony', 'task', 'dates'].includes(tab) && (
             <>
               <section className="panel">
                 <h2>{tabs.find((t) => t[0] === tab)?.[1] || 'Church goals'}</h2>

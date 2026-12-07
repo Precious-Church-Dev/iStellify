@@ -3580,11 +3580,13 @@ td .text-button {
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
+  margin-block: 12px;
 }
+.event-gallery > div { max-width: min(100%, 28rem); }
 .event-gallery img {
-  height: 110px;
-  width: 150px;
-  object-fit: cover;
+  display: block;
+  width: 100%;
+  height: auto;
   border-radius: 8px;
 }
 .profile-picture {

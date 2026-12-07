@@ -2,7 +2,7 @@
 import { iBlockUnlockLabel } from '@/lib/card-blocks';
 import { REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CARDS, isFcgCareGroup } from '@/lib/prd223';
 import { LIFE_CATALOG } from '@/lib/stelli-life';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { weekStart } from '@/lib/domain';
 import {
   Bell,
@@ -724,15 +724,23 @@ export function Coach({ state, act }: { state: any; act: (b: any) => Promise<any
     </>
   );
 }
-export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Promise<any> }) {
+const eventFormats: Record<string, string> = {
+  online: 'Online', onsite: 'Onsite', hybrid: 'Online and onsite',
+};
+
+export function ChurchCalendar({ state, act, onRefresh }: {
+  state: any; act: (b: any) => Promise<any>; onRefresh: () => Promise<void>;
+}) {
   const [editing, setEditing] = useState<any>(null),
     [error, setError] = useState(''),
     [month, setMonth] = useState(state.today.slice(0, 7)),
-    [mode, setMode] = useState('month'),
+    [mode, setMode] = useState('upcoming'),
     [week, setWeek] = useState(weekStart(state.today)),
     [expanded, setExpanded] = useState<number | null>(null),
     [files, setFiles] = useState<File[]>([]),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [eventFormat, setEventFormat] = useState('');
+  const savedEvent = useRef<number | null>(null);
   const admin = state.user.roles.includes('admin');
   const dateOf = (e: any) =>
     new Intl.DateTimeFormat('en-CA', {
@@ -744,20 +752,23 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
   const visibleEvents = state.events.filter((e: any) =>
     mode === 'month'
       ? dateOf(e).slice(0, 7) === month
-      : dateOf(e) >= week && dateOf(e) <= addDays(week, 6),
+      : mode === 'week' ? dateOf(e) >= week && dateOf(e) <= addDays(week, 6)
+        : dateOf(e) >= state.today,
   );
   return (
     <section className="panel spaced">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">STELLICHURCH</span>
-          <h2>Church Calendar</h2>
+          <h2>StelliDates</h2>
         </div>
         <button
           className="button secondary"
           onClick={() => {
             setEditing({ request: !admin });
             setFiles([]);
+            setEventFormat('');
+            savedEvent.current = null;
+            setError('');
           }}
         >
           <Plus size={16} />
@@ -765,14 +776,18 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
         </button>
       </div>
       <div className="inline-actions">
+        <button className={'button ' + (mode === 'upcoming' ? 'primary' : 'secondary')}
+          aria-pressed={mode === 'upcoming'} onClick={() => setMode('upcoming')}>Upcoming</button>
         <button
           className={'button ' + (mode === 'month' ? 'primary' : 'secondary')}
+          aria-pressed={mode === 'month'}
           onClick={() => setMode('month')}
         >
           Month
         </button>
         <button
           className={'button ' + (mode === 'week' ? 'primary' : 'secondary')}
+          aria-pressed={mode === 'week'}
           onClick={() => setMode('week')}
         >
           Week
@@ -783,12 +798,12 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
           Month
           <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
         </label>
-      ) : (
+      ) : mode === 'week' ? (
         <label>
           Week · Sunday to Saturday
           <input type="date" value={week} onChange={(e) => setWeek(weekStart(e.target.value))} />
         </label>
-      )}
+      ) : null}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -803,12 +818,14 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
             setError('');
             try {
               const d = Object.fromEntries(new FormData(e.currentTarget));
+              const startsAt = new Date(String(d.startsAt)).toISOString();
               const r = await act({
                 action: editing.request ? 'eventRequest' : 'event',
-                id: editing.id,
+                id: editing.id ?? savedEvent.current ?? undefined,
                 ...d,
-                startsAt: new Date(String(d.startsAt)).toISOString(),
+                startsAt,
               });
+              if (!editing.request) savedEvent.current = r.id;
               for (const file of editing.request ? [] : files) {
                 const f = new FormData();
                 f.set('kind', 'event');
@@ -817,12 +834,28 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
                 const response = await fetch('/api/media', { method: 'POST', body: f });
                 const b = await response.json();
                 if (!response.ok) throw Error(b.error);
+                setFiles((remaining) => remaining.slice(1));
               }
-              await act({ action: 'readNotifications' });
+              if (!editing.request) {
+                await onRefresh();
+                setExpanded(r.id);
+                const day = dateOf({ starts_at: startsAt });
+                if (mode !== 'upcoming' || day < state.today) {
+                  setMonth(day.slice(0, 7));
+                  setWeek(weekStart(day));
+                  if (mode === 'upcoming') setMode('month');
+                }
+              }
               setEditing(null);
               setFiles([]);
+              savedEvent.current = null;
             } catch (e) {
-              setError((e as Error).message);
+              if (savedEvent.current !== null) {
+                await onRefresh();
+                setError('Event saved. Retry to upload any remaining pubmats. ' + (e as Error).message);
+              } else {
+                setError((e as Error).message);
+              }
             } finally {
               setBusy(false);
             }
@@ -854,31 +887,56 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
             Details
             <textarea name="details" maxLength={12000} defaultValue={editing.details} />
           </label>
+          {!editing.request && <>
+            <label>
+              Event format
+              <select name="eventFormat" value={eventFormat} required
+                onChange={(event) => setEventFormat(event.target.value)}>
+                <option value="">Choose a format</option>
+                {Object.entries(eventFormats).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            {(eventFormat === 'onsite' || eventFormat === 'hybrid') && <label>
+              Venue or address
+              <input name="venue" maxLength={240} defaultValue={editing.venue} />
+            </label>}
+            {(eventFormat === 'online' || eventFormat === 'hybrid') && <label>
+              Online meeting link
+              <input type="url" name="onlineUrl" maxLength={2048} defaultValue={editing.online_url} />
+            </label>}
+          </>}
           <label>
             Google Drive / YouTube media URL
             <input type="url" name="mediaUrl" defaultValue={editing.media_url} />
           </label>
-          <label>
-            Up to 3 images · JPEG/PNG · 5 MB each
+          {!editing.request && <label>
+            Pubmats · up to 3 JPEG or PNG images · 5 MB each
             <input
               type="file"
               multiple
               accept="image/jpeg,image/png"
+              disabled={busy}
               onChange={(e) => {
                 const a = Array.from(e.target.files || []);
-                if (a.length > 3 || a.some((f) => f.size > 5 * 1024 * 1024)) {
-                  setError('Choose up to three images under 5 MB each.');
+                const remaining = 3 - (editing.image_ids?.length ?? 0);
+                if (a.length > remaining || a.some((f) => !f.size || f.size > 5 * 1024 * 1024)) {
+                  setFiles([]);
+                  e.currentTarget.value = '';
+                  setError('Choose up to three pubmats total, each 5 MB or smaller.');
                   return;
                 }
+                setError('');
                 setFiles(a);
               }}
             />
-          </label>
+          </label>}
           <div className="inline-actions">
             <button className="button primary" disabled={busy}>
               {editing.request ? 'Send event request' : 'Save event'}
             </button>
-            <button type="button" className="button secondary" onClick={() => setEditing(null)}>
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setEditing(null)}>
               Cancel
             </button>
           </div>
@@ -889,6 +947,8 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
           <article key={e.id} className="calendar-event">
             <button
               className="event-heading"
+              type="button"
+              aria-expanded={expanded === e.id}
               onClick={() => setExpanded(expanded === e.id ? null : e.id)}
             >
               <span className="event-date">
@@ -903,19 +963,18 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
                 <h3>{e.name}</h3>
                 <small>
                   {new Date(e.starts_at).toLocaleString(undefined, { timeZone: state.timezone })}
+                  {e.event_format && ' · ' + eventFormats[e.event_format]}
                 </small>
               </div>
             </button>
-            {expanded === e.id && (
-              <div className="event-details">
-                <p>{e.details}</p>
+            {e.image_ids.length > 0 && (
                 <div className="event-gallery">
                   {e.image_ids.map((id: string) => (
                     <div key={id}>
                       <a href={'/api/media?kind=event&id=' + id} target="_blank" rel="noreferrer">
-                        <img src={'/api/media?kind=event&id=' + id} alt={e.name} />
+                        <img src={'/api/media?kind=event&id=' + id} alt={'Pubmat for ' + e.name} loading="lazy" />
                       </a>
-                      {admin && (
+                      {admin && expanded === e.id && (
                         <button
                           className="text-button"
                           onClick={async () => {
@@ -928,7 +987,7 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
                               });
                               const b = await r.json();
                               if (!r.ok) throw Error(b.error);
-                              await act({ action: 'readNotifications' });
+                              await onRefresh();
                             } catch (err) {
                               setError((err as Error).message);
                             }
@@ -940,6 +999,14 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
                     </div>
                   ))}
                 </div>
+            )}
+            {expanded === e.id && (
+              <div className="event-details">
+                {e.details && <p>{e.details}</p>}
+                {e.venue && <p><strong>Venue</strong> {e.venue}</p>}
+                {e.online_url && (
+                  <a className="text-button" href={e.online_url} target="_blank" rel="noreferrer">Join online</a>
+                )}
                 {e.media_url && (
                   <a className="text-button" href={e.media_url} target="_blank" rel="noreferrer">
                     Watch related media
@@ -952,6 +1019,9 @@ export function ChurchCalendar({ state, act }: { state: any; act: (b: any) => Pr
                       onClick={() => {
                         setEditing(e);
                         setFiles([]);
+                        setEventFormat(e.event_format ?? '');
+                        savedEvent.current = null;
+                        setError('');
                       }}
                     >
                       Edit event
