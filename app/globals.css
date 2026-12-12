@@ -2547,6 +2547,47 @@ td .text-button {
   max-width: 230px;
   margin: 12px 0 0;
 }
+.care-review-member {
+  border-top: 1px solid var(--line);
+}
+.care-review-member > summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.care-review-summary, .care-review-counts, .care-review-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.care-review-summary {
+  display: inline-flex;
+  justify-content: space-between;
+  vertical-align: top;
+  width: calc(100% - 1.5rem);
+}
+.care-review-counts, .care-review-actions {
+  display: flex;
+}
+.care-review-summary small, .care-review-counts {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.care-review-cards {
+  padding: 0 0 8px 1rem;
+}
+.care-review-card h4 {
+  margin: 0;
+}
+.care-review-card .section-heading {
+  gap: 8px;
+  margin-bottom: 0;
+}
+.care-review-actions {
+  margin-top: 8px;
+}
+.care-review-actions label {
+  margin: 0;
+}
 .assignment-list > div {
   display: flex;
   justify-content: space-between;

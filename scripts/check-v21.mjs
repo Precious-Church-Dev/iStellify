@@ -444,4 +444,37 @@ const audited = await check(churchAuditor, 'tithes', 'demo-finance', scopedWeek)
 assert.equal(audited.finance.churchVerified, true);
 console.log('PASS group-only StelliCheck access, group votes, scoped audit handoff and view-only Family Leaders');
 
+async function ministry(cookie, data, expected = 200) {
+  const response = await fetch(base + '/api/ministry?module=church', {
+    method: data ? 'POST' : 'GET',
+    headers: { Cookie: cookie, Origin: base, 'Content-Type': 'application/json' },
+    body: data ? JSON.stringify({ module: 'church', ...data }) : undefined,
+  });
+  const result = await response.json();
+  assert.equal(response.status, expected, JSON.stringify(result));
+  return result;
+}
+for (const [kind, url] of [
+  ['view', 'https://youtu.be/abcdefghijk'],
+  ['slides', 'https://docs.google.com/presentation/d/SyntheticSlides/edit'],
+  ['song', 'https://drive.google.com/file/d/SyntheticSong/view'],
+]) {
+  const { id } = await ministry(admin, { kind, title: 'Synthetic ' + kind, data: { url } });
+  assert.ok((await ministry(scopedMember)).items.some((entry) => entry.id === id));
+  await ministry(scopedMember, { action: 'removeMedia', id }, 403);
+  let fragments;
+  if (kind === 'view') {
+    await ministry(scopedMember, { action: 'completeMedia', id, completed: true });
+    fragments = (await call(scopedMember)).body.profile.stellar_fragments;
+  }
+  await ministry(admin, { action: 'removeMedia', id });
+  assert.ok(!(await ministry(scopedMember)).items.some((entry) => entry.id === id));
+  await ministry(admin, { action: 'removeMedia', id }, 404);
+  if (kind === 'view') {
+    await ministry(scopedMember, { action: 'completeMedia', id, completed: false }, 404);
+    assert.equal((await call(scopedMember)).body.profile.stellar_fragments, fragments);
+  }
+}
+console.log('PASS admins manage all three media tabs and removal preserves earned fragments');
+
 console.log('All synthetic integration checks passed.');

@@ -99,15 +99,77 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
     }
   }
 
-  const families = new Map<string, { name: string; rows: Activity[] }>();
+  const isCare = section === 'care';
   const activityRows = data && data.section !== 'tithes' ? data.rows : [];
   const pendingCount = activityRows.filter((row) => row.canVerify).length;
-  const displayedRows = onlyActionable ? activityRows.filter((row) => row.canVerify)
+  const displayedRows = isCare ? activityRows : onlyActionable ? activityRows.filter((row) => row.canVerify)
     : [...activityRows].sort((a, b) => Number(b.canVerify) - Number(a.canVerify));
+  const buckets = new Map<string, { name: string; rows: Activity[] }>();
   for (const row of displayedRows) {
-    const family = families.get(row.familyId) || { name: row.family, rows: [] };
-    family.rows.push(row);
-    families.set(row.familyId, family);
+    const key = isCare ? row.id : row.familyId;
+    const bucket = buckets.get(key);
+    if (bucket) bucket.rows.push(row);
+    else buckets.set(key, { name: isCare ? row.name : row.family, rows: [row] });
+  }
+  const activityGroups = [...buckets.entries()];
+  const careMembers = isCare ? activityGroups.map(([id, member]) => ({
+    id, ...member,
+    submitted: member.rows.filter((row) => row.submitted > 0).length,
+    verified: member.rows.filter((row) => row.submitted > 0 && row.progress >= row.target).length,
+    actionable: member.rows.filter((row) => row.canVerify).length,
+  })).filter((member) => !onlyActionable || member.actionable > 0)
+    .sort((a, b) => Number(b.actionable > 0) - Number(a.actionable > 0)) : [];
+  function cardEvidence(row: Activity) {
+    return <>
+      <AttachmentList ids={row.attachments} />
+      {row.rating != null && <p>Rating {row.rating}/5</p>}
+      {row.comment && <p className="review-answer">{row.comment}</p>}
+      {row.support === 'prayer' && <p>Request Prayer</p>}
+      {row.support === 'counsel' && <p>Request Counselling</p>}
+      {row.attendance && <p>{row.attendance}</p>}
+      {row.screenshots.map((id) => <p key={id}>
+        <a href={'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'}
+          target="_blank" rel="noreferrer">Open UnSeen screenshot</a>
+      </p>)}
+      {row.answers.length > 0 && <details open>
+        <summary>Read iSpeak answer</summary>
+        {row.answers.map((answer, index) => <p className="review-answer" key={index}>{answer}</p>)}
+      </details>}
+      {row.notes.length > 0 && <details><summary>Read iNote</summary>
+        {row.notes.map(({ label, text }) => <p className="review-answer" key={label}><strong>{label}</strong> {text}</p>)}
+      </details>}
+      {row.habit === 'iNote' && isCare && row.submitted > 0 && !row.attachments.length && !row.notes.length &&
+        <small>No note evidence submitted</small>}
+    </>;
+  }
+
+  function cardActions(row: Activity, key: string) {
+    return <>
+      {row.rejected && <span>{row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}</span>}
+      {row.canVerify && <button type="button" className="button secondary" disabled={Boolean(busy)}
+        aria-label={'Verify ' + row.habit + ' for ' + row.name}
+        onClick={() => void update(key, { member: row.id, habit: row.habit, evidenceVersion: row.evidenceVersion })}>
+        {row.habit === 'iRate' ? 'Mark Reviewed' : row.habit === 'iPraise' ? 'StelliSeen' : isCare ? 'Verified' : 'Verify'}
+      </button>}
+      {row.canVerify && row.habit === 'iPraise' && <label>Optional UnSeen screenshot
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/heic" disabled={Boolean(busy)}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            setScreenshots((previous) => {
+              const next = { ...previous };
+              if (file) next[key] = file;
+              else delete next[key];
+              return next;
+            });
+          }} />
+      </label>}
+      {row.canVerify && isCare && row.habit !== 'iRate' &&
+        <button type="button" className="button secondary" disabled={Boolean(busy)}
+          onClick={() => void update(key, { member: row.id, habit: row.habit,
+            evidenceVersion: row.evidenceVersion, approved: false }, screenshots[key])}>
+          {row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}
+        </button>}
+    </>;
   }
 
   function financial(row: Finance, group: CheckGroup) {
@@ -207,10 +269,44 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
     {!data && !error && <p role="status">Loading {CHECK_LABELS[section]}…</p>}
     {data && !data.group && <p>No groups are available for this check.</p>}
     {data?.section === 'tithes' && data.group && data.finance && financial(data.finance, data.group)}
-    {data?.group && data.section !== 'tithes' && <>
-      {!families.size && <p>{onlyActionable ? 'No submissions need your verification for this period.'
+    {data?.group && data.section === 'care' && <section className="panel">
+      <h3>{data.group.name}</h3>
+      {!careMembers.length && <p>{onlyActionable ? 'No submissions need your verification for this period.'
         : 'No active members in this group.'}</p>}
-      {[...families.entries()].map(([id, family]) => <section className="panel" key={id}>
+      {careMembers.map((member) => (
+        <details className="care-review-member" key={member.id}>
+          <summary>
+            <span className="care-review-summary">
+              <span><strong>{member.name}</strong> <small>{member.rows[0].pcm}</small></span>
+              <span className="care-review-counts">
+                <span>{member.submitted}/{member.rows.length} submitted</span>
+                <span>{member.verified} verified</span>
+                {member.actionable > 0 && <span className="badge pending">{member.actionable} to review</span>}
+              </span>
+            </span>
+          </summary>
+          <div className="care-review-cards">
+            {member.rows.map((row) => {
+              const key = [data.group?.group_id, period, row.id, row.habit].join(':');
+              return <article className="ministry-entry care-review-card" key={row.habit}>
+                <header className="section-heading">
+                  <h4>{row.habit}</h4>
+                  <span className={'badge ' + (row.submitted && row.progress >= row.target ? 'confirmed' : 'pending')}>
+                    {indicator(row.progress, row.target, Boolean(row.submitted))}
+                  </span>
+                </header>
+                {cardEvidence(row)}
+                {(row.canVerify || row.rejected) && <div className="care-review-actions">{cardActions(row, key)}</div>}
+              </article>;
+            })}
+          </div>
+        </details>
+      ))}
+    </section>}
+    {data?.group && (data.section === 'family' || data.section === 'share') && <>
+      {!activityGroups.length && <p>{onlyActionable ? 'No submissions need your verification for this period.'
+        : 'No active members in this group.'}</p>}
+      {activityGroups.map(([id, family]) => <section className="panel" key={id}>
         <h3>{family.name}</h3>
         <div className="table-wrap">
           <table>
@@ -223,51 +319,8 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
                 <td><span className={'badge ' + (row.submitted && row.progress >= row.target ? 'confirmed' : 'pending')}>
                   {indicator(row.progress, row.target, Boolean(row.submitted))}
                 </span></td>
-                <td>
-                  <AttachmentList ids={row.attachments} />
-                  {row.rating != null && <p>Rating {row.rating}/5</p>}
-                  {row.comment && <p className="review-answer">{row.comment}</p>}
-                  {row.support === 'prayer' && <p>Request Prayer</p>}
-                  {row.support === 'counsel' && <p>Request Counselling</p>}
-                  {row.attendance && <p>{row.attendance}</p>}
-                  {row.screenshots.map((id) => <p key={id}>
-                    <a href={'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'}
-                      target="_blank" rel="noreferrer">Open UnSeen screenshot</a>
-                  </p>)}
-                  {row.answers.length > 0 && <details open>
-                    <summary>Read iSpeak answer</summary>
-                    {row.answers.map((answer, index) => <p className="review-answer" key={index}>{answer}</p>)}
-                  </details>}
-                  {row.notes.length > 0 && <details><summary>Read iNote</summary>
-                    {row.notes.map(({ label, text }) => <p className="review-answer" key={label}><strong>{label}</strong> {text}</p>)}
-                  </details>}
-                  {row.habit === 'iNote' && section === 'care' && row.submitted > 0 && !row.attachments.length && !row.notes.length && <small>No note evidence submitted</small>}
-                </td>
-                <td>{row.rejected && <span>{row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}</span>}
-                  {row.canVerify && <button type="button" className="button secondary" disabled={Boolean(busy)}
-                  aria-label={'Verify ' + row.habit + ' for ' + row.name}
-                  onClick={() => void update(key, { member: row.id, habit: row.habit, evidenceVersion: row.evidenceVersion })}>
-                  {row.habit === 'iRate' ? 'Mark Reviewed' : row.habit === 'iPraise' ? 'StelliSeen' : section === 'care' ? 'Verified' : 'Verify'}
-                </button>}
-                  {row.canVerify && row.habit === 'iPraise' && <label>Optional UnSeen screenshot
-                    <input type="file" accept="image/png,image/jpeg,image/webp,image/heic" disabled={Boolean(busy)}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        setScreenshots((previous) => {
-                          const next = { ...previous };
-                          if (file) next[key] = file;
-                          else delete next[key];
-                          return next;
-                        });
-                      }} />
-                  </label>}
-                  {row.canVerify && section === 'care' && row.habit !== 'iRate' &&
-                    <button type="button" className="button secondary" disabled={Boolean(busy)}
-                      onClick={() => void update(key, { member: row.id, habit: row.habit,
-                        evidenceVersion: row.evidenceVersion, approved: false }, screenshots[key])}>
-                      {row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}
-                    </button>}
-                </td>
+                <td>{cardEvidence(row)}</td>
+                <td>{cardActions(row, key)}</td>
               </tr>;
             })}</tbody>
           </table>

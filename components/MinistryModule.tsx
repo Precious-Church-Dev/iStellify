@@ -158,6 +158,29 @@ export default function MinistryModule({
       setBusy(false);
     }
   }
+  async function removeMedia(id: string, title: string) {
+    if (!window.confirm('Remove “' + title + '” from StelliChurch?')) return;
+    setError('');
+    setBusy(true);
+    try {
+      const response = await fetch('/api/ministry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ module: 'church', action: 'removeMedia', id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      setData((current: any) => current && ({
+        ...current,
+        items: current.items.filter((item: { id: string }) => item.id !== id),
+        completedMedia: current.completedMedia.filter((item: string) => item !== id),
+      }));
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const label =
     module === 'care' ? 'StelliCare' : module === 'share' ? 'StelliShare' : 'StelliChurch';
   if (!data)
@@ -171,12 +194,13 @@ export default function MinistryModule({
     items = data.items.filter((i: any) => i.kind === tab),
     canPublish = data.publisher;
   const requests = ['prayer', 'counsel', 'help'].includes(tab),
-    allowEntry = tab === 'song' ? data.songPublisher : requests || canPublish;
+    allowEntry = tab === 'song' ? data.mediaAdmin : requests || canPublish;
   const box = (kind: string) => {
     const entries = data.items.filter((i: any) => i.kind === kind);
     return entries.length ? (
       entries.map((i: any) => {
-        const embed = module === 'church' && ['view', 'slides', 'song'].includes(kind)
+        const isChurchMedia = module === 'church' && ['view', 'slides', 'song'].includes(kind);
+        const embed = isChurchMedia
           ? churchMediaEmbed(i.data.url, kind === 'slides' ? 'slides' : 'view') : null;
         const completed = data.completedMedia.includes(i.id);
         return (
@@ -220,6 +244,10 @@ export default function MinistryModule({
               <ArrowRight size={14} />
             </a>
           )}
+          {isChurchMedia && data.mediaAdmin && <button type="button" className="button secondary"
+            aria-label={'Remove ' + i.title} disabled={busy} onClick={() => void removeMedia(i.id, i.title)}>
+            Remove entry
+          </button>}
           {kind === 'assignment' && (
             <dl className="assignment-list">
               {[
@@ -588,7 +616,7 @@ export default function MinistryModule({
               {box('dates')}
             </section>}
           </>}
-          {!['home', 'wheel', 'testimony', 'task', 'dates'].includes(tab) && (
+          {!['home', 'wheel', 'testimony', 'task', 'dates', 'careBoard', 'careCheck', 'appointments'].includes(tab) && (
             <>
               <section className="panel">
                 <h2>{tabs.find((t) => t[0] === tab)?.[1] || 'Church goals'}</h2>

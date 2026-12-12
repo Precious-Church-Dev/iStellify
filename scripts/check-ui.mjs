@@ -106,6 +106,16 @@ try {
   await servantPage.getByRole('heading', { name: 'StelliCareCheck', exact: true, level: 2 }).waitFor();
   await servantPage.getByRole('heading', { name: 'Sample Care Group', exact: true, level: 3 }).waitFor();
   assert.equal(await servantPage.getByText('Other Care Group', { exact: true }).count(), 0);
+  const memberCheck = servantPage.locator('.care-review-member').filter({ hasText: 'PCM0003' });
+  const memberSummary = memberCheck.locator('summary').first();
+  assert.match(await memberSummary.innerText(), /\d\/5 submitted.*\d verified/s);
+  const praiseReview = memberCheck.getByRole('heading', { name: 'iPraise', exact: true });
+  assert.equal(await praiseReview.isVisible(), false);
+  await memberSummary.click();
+  await praiseReview.waitFor();
+  assert.equal(await memberCheck.locator('.care-review-card').count(), 5);
+  await memberSummary.click();
+  assert.equal(await praiseReview.isVisible(), false);
   await servantPage.getByText('StelliLight schedule', { exact: true }).click();
   assert.equal(await servantPage.getByRole('img', { name: /StelliLight schedule/ }).isVisible(), true);
   await servantPage.close();
