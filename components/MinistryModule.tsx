@@ -1,4 +1,6 @@
 'use client';
+import { StelliCareBoard, StellAppoint } from './CareGroupActivities';
+import StelliCheck from './StelliCheck';
 import { CHECK_LABELS, type CheckSection } from '@/lib/stelli-check';
 import { CHURCH_MEDIA_FRAGMENTS, churchMediaEmbed } from '@/lib/church-media';
 import { useEffect, useState } from 'react';
@@ -300,6 +302,7 @@ export default function MinistryModule({
               onChange={(e) => {
                 setGroup(e.target.value);
                 setPicked('');
+                if (tab === 'careCheck') setTab('home');
               }}
             >
               {data.groups.map((g: any) => (
@@ -350,11 +353,12 @@ export default function MinistryModule({
             )}
           </div>
           <nav className="module-tabs ministry-tabs" aria-label={label + ' sections'}>
-            {module === 'care' &&
-              (data.leader ||
-                state.user.roles.some((r: string) => ['admin', 'pastor'].includes(r))) && (
-                <button onClick={onReview}>iStellCheck</button>
-              )}
+            {module === 'care' && <>
+              {canPublish && checkSections.includes('care') && <button className={tab === 'careCheck' ? 'active' : ''}
+                onClick={() => setTab('careCheck')}>StelliCareCheck</button>}
+              <button className={tab === 'careBoard' ? 'active' : ''} onClick={() => setTab('careBoard')}>StelliCareBoard</button>
+              <button className={tab === 'appointments' ? 'active' : ''} onClick={() => setTab('appointments')}>StellAppoint</button>
+            </>}
             {tabs.map(([key, name]) => (
               <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
                 {name}
@@ -376,6 +380,12 @@ export default function MinistryModule({
               {error}
             </p>
           )}
+          {tab === 'careCheck' && data.selected && canPublish && checkSections.includes('care') &&
+            <StelliCheck key={data.selected} section="care" initialGroup={data.selected} />}
+          {tab === 'careBoard' && data.selected && <StelliCareBoard key={data.selected} group={data.selected} />}
+          {tab === 'appointments' && data.selected && <StellAppoint key={data.selected} group={data.selected}
+            editable={data.canAppoint} members={data.members} appointments={data.appointments}
+            onSave={() => setVersion((revision) => revision + 1)} />}
           {tab === 'home' && (
             <>
               <div className="ministry-overview-grid">
@@ -443,9 +453,9 @@ export default function MinistryModule({
                     Review the submissions in your assigned scope and record follow-up actions.
                   </p>
                   <div className="leader-actions">
-                    {data.leader && (
+                    {module === 'share' && data.leader && (
                       <button className="button primary" onClick={onReview}>
-                        {module === 'care' ? 'iStellCheck' : 'iShareCheck'}
+                        iShareCheck
                         <ShieldCheck size={16} />
                       </button>
                     )}

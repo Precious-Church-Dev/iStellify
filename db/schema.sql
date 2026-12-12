@@ -248,6 +248,8 @@ CREATE TABLE IF NOT EXISTS stelli_check_tithe_votes (
 ALTER TABLE stelli_check_tithe_votes DROP CONSTRAINT IF EXISTS stelli_check_tithe_votes_check;
 ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS group_id TEXT REFERENCES groups(id);
 ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS evidence_version INTEGER;
+ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE stelli_check_votes ADD COLUMN IF NOT EXISTS screenshot_drive_id TEXT;
 UPDATE stelli_check_votes v SET evidence_version=l.version
 FROM logs l WHERE v.habit IN ('iNote','iSpeak') AND v.evidence_version IS NULL
   AND l.member_id=v.member_id AND l.habit=v.habit AND l.period=v.period;

@@ -1,4 +1,5 @@
 'use client';
+import Image from 'next/image';
 import { cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import { useEffect, useState } from 'react';
@@ -156,6 +157,7 @@ export default function HabitForm({
     Object.keys(data)
       .filter((k) => k.startsWith('care'))
       .forEach((k) => delete data[k]);
+    if (habit === 'iRate' && ['prayer', 'counsel'].includes(support.kind)) data.supportRequested = support.kind;
     try {
       if (!draft && requiredUpload && !cardAttachmentIds(data).length) throw Error(requiredUpload);
       if (!draft && !cardWasAbsent(habit, data)) {
@@ -210,6 +212,11 @@ export default function HabitForm({
         <StelliLightSchedule habit={habit} zone={state.timezone}
           temporaryUnlock={hasTemporaryLightAccess(habit, date, clock, state.timezone)}
           automaticReview={SERVANT_VERIFIED_CARDS.includes(habit) && !state.scope.some(isFcgCareGroup)} />
+        {habit === 'iPraise' && <figure className="panel stelli-reference">
+          <figcaption><strong>StelliSeen</strong><p>Make sure that you are visible during online worship for iPraise Verification by Servants.</p></figcaption>
+          <Image src="/assets/StelliSeen.jpeg" width={1376} height={768}
+            alt="Online worship examples showing clear framing and lighting compared with cropped or backlit participants." />
+        </figure>}
         <IBlockPanel habit={habit} state={state} clock={clock} act={act} />
         <form onSubmit={submit}>
           {existing?.correction_feedback && (
@@ -497,9 +504,8 @@ export default function HabitForm({
                       <input type="hidden" name="careKind" value={care} />
                       <div className="inline-actions">
                         {[
-                          ['prayer', 'Ask for Prayer'],
-                          ['counsel', 'Ask for Counseling'],
-                          ['review', 'Ask for Review'],
+                          ['prayer', 'Request Prayer'],
+                          ['counsel', 'Request Counselling'],
                         ].map(([key, label]) => (
                           <button
                             type="button"
@@ -548,15 +554,6 @@ export default function HabitForm({
                               <select name="careFormat">
                                 <option>In-person</option>
                                 <option>Online</option>
-                              </select>
-                            </label>
-                          )}
-                          {care === 'review' && (
-                            <label>
-                              Breaking of Bread level
-                              <select name="careLevel">
-                                <option value="member">Member · one-on-one</option>
-                                <option value="group">Care Group</option>
                               </select>
                             </label>
                           )}

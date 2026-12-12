@@ -51,6 +51,12 @@ try {
     document.querySelector('.stelli-companion.is-docked')?.getBoundingClientRect().width < 110
   );
   await shot('dashboard');
+  await page.getByRole('navigation', { name: 'Church modules' })
+    .getByRole('button', { name: 'StelliCare', exact: true }).click();
+  const memberCareTabs = page.getByRole('navigation', { name: 'StelliCare sections' });
+  await memberCareTabs.getByRole('button', { name: 'StelliCareBoard', exact: true }).waitFor();
+  await memberCareTabs.getByRole('button', { name: 'StellAppoint', exact: true }).waitFor();
+  assert.equal(await memberCareTabs.getByRole('button', { name: 'StelliCareCheck', exact: true }).count(), 0);
   await page.getByRole('button', { name: 'StelliCoach', exact: true }).click();
   await page.getByRole('heading', { name: 'Synthetic guide' }).waitFor();
   await shot('coach');
@@ -86,16 +92,22 @@ try {
   assert.equal(await servantPage.getByText('Ministry Tasks', { exact: true }).count(), 0);
   await servantPage.getByRole('navigation', { name: 'Church modules' })
     .getByRole('button', { name: 'StelliChurch', exact: true }).click();
-  const ministryTasks = servantPage.locator('summary').filter({ hasText: 'Ministry Tasks' });
-  await ministryTasks.waitFor();
-  const careTask = servantPage.getByRole('navigation', { name: 'Ministry tasks' })
-    .getByRole('button', { name: 'StelliCareCheck', exact: true });
-  assert.equal(await careTask.isVisible(), false);
-  await ministryTasks.click();
-  await careTask.click();
-  await servantPage.getByRole('heading', { name: 'StelliCareCheck', exact: true, level: 1 }).waitFor();
-  await servantPage.getByText('Sample Care Group', { exact: true }).waitFor();
+  await servantPage.getByRole('heading', { name: 'StelliChurch', exact: true, level: 1 }).waitFor();
+  assert.equal(await servantPage.getByRole('button', { name: 'StelliCareCheck', exact: true }).count(), 0);
+  await servantPage.getByRole('navigation', { name: 'Church modules' })
+    .getByRole('button', { name: 'StelliCare', exact: true }).click();
+  await servantPage.getByRole('button', { name: 'StelliCareBoard', exact: true }).click();
+  await servantPage.getByRole('heading', { name: 'StelliCareBoard', exact: true }).waitFor();
+  await servantPage.getByRole('button', { name: 'StellAppoint', exact: true }).click();
+  await servantPage.getByRole('heading', { name: 'StellAppoint', exact: true }).waitFor();
+  assert.equal(await servantPage.getByText('Ministry Tasks', { exact: true }).count(), 0);
+  await servantPage.getByRole('navigation', { name: 'StelliCare sections' })
+    .getByRole('button', { name: 'StelliCareCheck', exact: true }).click();
+  await servantPage.getByRole('heading', { name: 'StelliCareCheck', exact: true, level: 2 }).waitFor();
+  await servantPage.getByRole('heading', { name: 'Sample Care Group', exact: true, level: 3 }).waitFor();
   assert.equal(await servantPage.getByText('Other Care Group', { exact: true }).count(), 0);
+  await servantPage.getByText('StelliLight schedule', { exact: true }).click();
+  assert.equal(await servantPage.getByRole('img', { name: /StelliLight schedule/ }).isVisible(), true);
   await servantPage.close();
   assert.deepEqual(errors, []);
   console.log(

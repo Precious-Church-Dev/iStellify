@@ -1,7 +1,8 @@
 import { query, transaction } from '@/lib/db.mjs';
 import { requireUser, memberships, sameOrigin, HttpError, token, audit } from '@/lib/security';
 import { leadsMinistry, readsMinistryItem } from '@/lib/ministry-access';
-import { churchDate, weekStart } from '@/lib/domain';
+import { appointmentTasks } from '@/lib/stell-appoint';
+import { churchDate, validDay, weekStart } from '@/lib/domain';
 import { CHURCH_MEDIA_FRAGMENTS, churchMediaEmbed } from '@/lib/church-media';
 import { eventBalance, syncFragmentTotal } from '@/lib/stelli-rewards';
 export const dynamic = 'force-dynamic';
@@ -50,16 +51,21 @@ export async function GET(req: Request) {
       ? (
           await query(
             `SELECT m.id,m.name,m.nickname,m.pcm,m.tag,mg.roles,
- (SELECT count(*)::int FROM logs l WHERE l.member_id=m.id AND l.period=$2 AND l.status<>'draft') AS weekly_entries
+ (SELECT count(*)::int FROM logs l WHERE l.member_id=m.id AND l.period=$2 AND l.status<>'draft' AND NOT l.removed
+   AND ($5 <> 'care' OR $1=ANY(l.group_ids) OR l.care_tithe_group_id=$1)) AS weekly_entries
  FROM memberships mg JOIN members m ON m.id=mg.member_id WHERE mg.group_id=$1 AND m.active=true AND (m.tag<>'StelliKids' OR $3::boolean OR m.id=$4) ORDER BY m.name`,
-            [selected, weekStart(churchDate()), leader || u.roles.includes('admin'), u.id],
+            [selected, weekStart(churchDate()), leader || u.roles.includes('admin'), u.id, module],
           )
         ).rows
       : [];
+    const appointments = module === 'care' && selected ? (await query(
+      'SELECT key,value FROM settings WHERE starts_with(key,$1)', ['stellAppoint:' + selected + ':'],
+    )).rows.map(({ key, value }: { key: string; value: unknown }) => [key.slice(-10), value]) : [];
     const testimonials = (
       await query(
-        `SELECT p.id,p.title,p.data,p.updated_at,m.name AS author_name FROM personal_items p JOIN members m ON m.id=p.member_id WHERE p.kind='testimony' AND (p.visibility='church' OR (p.visibility='care' AND p.group_ids && $1::text[])) ORDER BY p.updated_at DESC LIMIT 30`,
-        [c.scope.filter((s) => s.kind === 'care').map((s) => s.group_id)],
+        `SELECT p.id,p.title,p.data,p.updated_at,m.name AS author_name FROM personal_items p JOIN members m ON m.id=p.member_id WHERE p.kind='testimony' AND (($2='care' AND p.visibility='care' AND $3=ANY(p.group_ids))
+          OR ($2<>'care' AND (p.visibility='church' OR (p.visibility='care' AND p.group_ids && $1::text[])))) ORDER BY p.updated_at DESC LIMIT 30`,
+        [c.scope.filter((s) => s.kind === 'care').map((s) => s.group_id), module, selected],
       )
     ).rows;
     const analytics =
@@ -83,6 +89,8 @@ export async function GET(req: Request) {
       testimonials,
       analytics,
       completedMedia,
+      appointments,
+      canAppoint: module === 'care' && publisher,
     });
   } catch (e) {
     return Response.json(
@@ -105,6 +113,26 @@ export async function POST(req: Request) {
       throw new HttpError(403, 'This group is outside your ministry scope.');
     const leader = leadsMinistry(u, c.scope, module, group),
       publisher = leader || u.roles.includes('admin');
+    if (b.action === 'appoint') {
+      if (module !== 'care' || !publisher || !group) throw new HttpError(403, 'Care Servant access required.');
+      const day = b.day;
+      if (typeof day !== 'string' || !validDay(day) || weekStart(day) !== day)
+        throw new HttpError(400, 'Choose a Sunday.');
+      const tasks = Object.fromEntries(appointmentTasks.map(([id]) => {
+        const value = b.tasks?.[id];
+        if (value !== null && typeof value !== 'string') throw new HttpError(400, 'Choose a valid task assignment.');
+        return [id, value];
+      }));
+      const assigned = [...new Set(Object.values(tasks).filter((id): id is string => Boolean(id)))];
+      await transaction(async (db: { query: typeof query }) => {
+        const matches = await db.query('SELECT m.id FROM members m JOIN memberships s ON s.member_id=m.id WHERE m.active AND s.group_id=$1 AND m.id=ANY($2::text[]) FOR SHARE OF m,s', [group, assigned]);
+        if (matches.rows.length !== assigned.length) throw new HttpError(400, 'Choose active members of this Care Group.');
+        await db.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+          ['stellAppoint:' + group + ':' + day, JSON.stringify(tasks)]);
+        await audit(u.id, 'stellAppoint.save', group, { day, tasks }, db);
+      });
+      return Response.json({ ok: true });
+    }
     if (b.action === 'completeMedia') {
       if (module !== 'church' || typeof b.completed !== 'boolean')
         throw new HttpError(400, 'Choose a church resource and completion status.');

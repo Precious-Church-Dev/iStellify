@@ -111,7 +111,7 @@ export function canFinance(
 ) {
   return (
     user.id === log.member_id ||
-    user.roles.includes('admin') ||
+    user.roles.includes('admin') || user.roles.includes('pastor') ||
     Boolean(log.care_tithe_group_id && (user.roles.includes('auditor') ||
       scope.some((s) => s.kind === 'care' && s.group_id === log.care_tithe_group_id &&
         s.roles.includes('auditor')))) ||

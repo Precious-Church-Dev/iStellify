@@ -5,7 +5,7 @@ export const MODULES = [
   { id: 'share', label: 'StelliShare', caption: 'Sharing and Bearing Ministry' },
   { id: 'church', label: 'StelliChurch', caption: 'Our church community' },
   { id: 'coach', label: 'StelliCoach', caption: 'Guides and holistic life learning' },
-  { id: 'finance', label: 'StelliTithes', caption: 'Stewardship and reconciliation' },
+  { id: 'finance', label: 'StelliTithes', caption: 'Giving audits and church expenses' },
   { id: 'settings', label: 'StelliSet', caption: 'Your profile and preferences' },
   { id: 'admin', label: 'StelliAd', caption: 'Church administration' },
 ] as const;
@@ -36,7 +36,7 @@ export function moduleAllowed(
   user: { tag: string; roles: string[]; financeAuditor?: boolean },
   children: number,
 ) {
-  if (id === 'finance' && user.financeAuditor) return true;
+  if (id === 'finance' && (user.financeAuditor || user.roles.includes('pastor'))) return true;
   if (id === 'admin' || id === 'finance')
     return user.roles.some((r) => ['admin', 'auditor'].includes(r));
   if (id === 'individual') return user.tag !== 'StelliKids';

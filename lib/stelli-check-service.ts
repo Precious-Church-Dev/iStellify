@@ -1,5 +1,9 @@
+import { BSM_FIELDS } from './prd223';
 import { cardAttachmentIds } from './card-attachments';
 import { addDays } from './cards';
+import { saveDriveAttachment } from './drive-storage';
+import { STELLI_SEEN_UPLOAD, uploadDestinationKey } from './upload-destinations';
+import { attachmentMime } from './upload-policy';
 import { query } from './db.mjs';
 import { type Membership, type Person } from './domain';
 import { audit, digest, HttpError } from './security';
@@ -12,14 +16,14 @@ type Db = { query: typeof query };
 type CheckLog = {
   id: string; member_id: string; habit: string; period: string; version: number; status: string;
   group_ids: string[];
-  data: { attachmentIds?: unknown; attachmentId?: unknown; answer?: unknown; amounts?: Record<string, unknown> };
+  data: { attachmentIds?: unknown; attachmentId?: unknown; answer?: unknown; rating?: number; journal?: string; attendance?: string; supportRequested?: string; note?: Record<string, unknown>; amounts?: Record<string, unknown> };
 };
 type CheckMember = { id: string; pcm: string; name: string; groups: Membership[] };
 
 export async function availableCheckGroups(db: Db, user: Person, scope: Membership[], section: CheckSection): Promise<CheckGroup[]> {
   const groups = checkOversight(user)
-    ? (await db.query("SELECT id AS group_id,kind,code,name FROM groups WHERE NOT $1 OR kind='finance' ORDER BY name,code",
-      [section === 'tithes'])).rows as CheckGroup[]
+    ? (await db.query("SELECT id AS group_id,kind,code,name FROM groups WHERE ($1 <> 'tithes' OR kind='finance') AND ($1 <> 'care' OR kind='care') ORDER BY name,code",
+      [section])).rows as CheckGroup[]
     : assignedCheckGroups(scope, section);
   return groups.map(({ group_id, kind, code, name }) => ({ group_id, kind, code, name }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
@@ -52,7 +56,12 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
   const result = await db.query(
     `SELECT id,member_id,habit,period,version,status,group_ids,
         jsonb_build_object('attachmentIds',data->'attachmentIds','attachmentId',data->>'attachmentId',
-          'answer',CASE WHEN habit='iSpeak' THEN data->>'answer' END) AS data
+          'answer',CASE WHEN habit='iSpeak' THEN data->>'answer' END,
+          'rating',CASE WHEN habit='iRate' THEN data->'rating' END,
+          'journal',CASE WHEN habit='iRate' THEN COALESCE(NULLIF(data->>'notes',''),data->>'journal') END,
+          'supportRequested',CASE WHEN habit='iRate' THEN data->>'supportRequested' END,
+          'attendance',CASE WHEN habit IN ('iPraise','iCare') THEN data->>'attendance' END,
+          'note',CASE WHEN habit='iNote' THEN data END) AS data
      FROM logs WHERE habit=ANY($1::text[]) AND period BETWEEN $2 AND $3
        AND member_id=ANY($4::text[]) AND status<>'draft' AND NOT removed ORDER BY period,id`,
     [CHECK_ACTIVITIES[section], period, end, members],
@@ -64,6 +73,7 @@ function itemKey(member: string, habit: string) { return member + ':' + habit; }
 
 export async function activitySnapshot(
   db: Db, user: Person, scope: Membership[], section: ActivitySection, period: string, group: CheckGroup,
+  board = false,
 ) {
   const [roster, elevatedShare] = await Promise.all([
     db.query(`SELECT m.id,m.pcm,m.name FROM members m JOIN memberships s ON s.member_id=m.id
@@ -75,11 +85,13 @@ export async function activitySnapshot(
   const [groups, logs, votes] = await Promise.all([
     checkMemberships(db, ids),
     checkLogs(db, section, period, ids, group),
-    db.query(`SELECT member_id,habit,count(*) FILTER (WHERE group_id=$5)::int AS total,
+    db.query(`SELECT member_id,habit,count(*) FILTER (WHERE group_id=$5 AND approved)::int AS total,
+      bool_or(verifier_id=$3 AND group_id=$5 AND NOT approved) AS rejected,
+      array_agg(screenshot_drive_id ORDER BY verifier_id) FILTER (WHERE group_id=$5 AND screenshot_drive_id IS NOT NULL) AS screenshots,
       bool_or(verifier_id=$3 AND group_id IS NOT NULL) AS voted
       FROM stelli_check_votes v WHERE period=$1 AND member_id=ANY($2::text[]) AND habit=ANY($4::text[])
         AND (group_id=$5 OR verifier_id=$3)
-        AND (habit NOT IN ('iNote','iSpeak') OR EXISTS (
+        AND (v.evidence_version IS NULL OR EXISTS (
           SELECT 1 FROM logs l WHERE l.member_id=v.member_id AND l.habit=v.habit AND l.period=v.period
           AND NOT l.removed AND l.version=v.evidence_version
         ))
@@ -87,7 +99,7 @@ export async function activitySnapshot(
   ]);
   const members = people.map((person) => ({
     ...person, access: activityCheckAccess(user, scope, person.id, groups.get(person.id) ?? [], section, group, elevatedShare),
-  })).filter(({ access }) => access.view);
+  })).filter(({ access }) => board || access.view);
   const entriesByItem = new Map<string, CheckLog[]>();
   for (const log of logs) {
     const key = itemKey(log.member_id, log.habit);
@@ -95,7 +107,7 @@ export async function activitySnapshot(
     existing.push(log);
     entriesByItem.set(key, existing);
   }
-  const votesByItem = new Map<string, { total: number; voted: boolean }>(votes.rows.map((vote: { member_id: string; habit: string; total: number; voted: boolean }) =>
+  const votesByItem = new Map<string, { total: number; voted: boolean; rejected: boolean; screenshots?: string[] }>(votes.rows.map((vote: { member_id: string; habit: string; total: number; voted: boolean; rejected: boolean; screenshots?: string[] }) =>
     [itemKey(vote.member_id, vote.habit), vote] as const));
   const rows = members.flatMap(({ id, pcm, name, access }) =>
     CHECK_ACTIVITIES[section].map((habit) => {
@@ -103,13 +115,23 @@ export async function activitySnapshot(
       const entries = entriesByItem.get(key) ?? [];
       const vote = votesByItem.get(key);
       const progress = entries.length ? vote?.total ?? 0 : 0;
+      const details = !board && (access.verify || checkOversight(user)) ? entries[0]?.data : undefined;
+      const digitalNote = details?.note;
+      const notes = digitalNote ? BSM_FIELDS.flatMap(({ label, legacy }, index) => {
+        const text = digitalNote['bsm' + (index + 1)] ?? digitalNote[legacy];
+        return typeof text === 'string' && text.trim() ? [{ label, text }] : [];
+      }) : [];
       return {
-        id, pcm, name, habit, familyId: access.family?.group_id ?? '',
-        family: access.family?.name ?? 'Unassigned family',
+        id, pcm, name, habit, familyId: section === 'care' ? group.group_id : access.family?.group_id ?? '',
+        family: section === 'care' ? group.name : access.family?.name ?? 'Unassigned family',
         submitted: entries.length, progress, target: access.target,
-        canVerify: access.verify && Boolean(entries.length) && !vote?.voted && progress < access.target,
-        attachments: entries.flatMap((log) => cardAttachmentIds(log.data)),
-        answers: habit === 'iSpeak' && (access.verify || user.id === id)
+        canVerify: !board && access.verify && Boolean(entries.length) && !vote?.voted && progress < access.target,
+        rejected: !board && vote?.rejected === true,
+        screenshots: board ? [] : vote?.screenshots ?? [],
+        notes,
+        rating: details?.rating, comment: details?.journal, attendance: details?.attendance, support: details?.supportRequested,
+        attachments: board ? [] : entries.flatMap((log) => cardAttachmentIds(log.data)),
+        answers: !board && habit === 'iSpeak' && (access.verify || user.id === id || checkOversight(user))
           ? entries.flatMap((log) => typeof log.data.answer === 'string' && log.data.answer.trim()
             ? [log.data.answer] : []) : [],
         evidenceVersion: entries.length === 1 ? entries[0].version : null,
@@ -120,7 +142,7 @@ export async function activitySnapshot(
 
 export async function verifyActivity(
   db: Db, user: Person, section: ActivitySection, period: string, member: string, habit: string, groupId: string,
-  evidenceVersion?: number,
+  evidenceVersion?: number, approved = true, screenshot?: File,
 ) {
   const groups = await checkMemberships(db, [user.id, member], true);
   const scope = groups.get(user.id) ?? [];
@@ -136,24 +158,46 @@ export async function verifyActivity(
   if (!entry) throw new HttpError(409, 'There is no submission to verify in this group.');
   if (evidenceVersion !== undefined && evidenceVersion !== entry.version)
     throw new HttpError(409, 'The submission changed. Reload and review the current evidence.');
-  const version = ['iNote', 'iSpeak'].includes(habit) ? entry.version : null;
+  if (!approved && (section !== 'care' || habit === 'iRate'))
+    throw new HttpError(400, 'Choose an available review decision.');
+  const version = section === 'care' ? entry.version : null;
+  if (section === 'care') {
+    const current = await db.query('SELECT id FROM logs WHERE id=$1 AND version=$2 AND NOT removed FOR UPDATE', [entry.id, version]);
+    if (!current.rows.length) throw new HttpError(409, 'The submission changed. Reload and review it again.');
+  }
   const votes = await db.query(
-    `SELECT verifier_id,group_id FROM stelli_check_votes WHERE member_id=$1 AND habit=$2 AND period=$3
-       AND (group_id=$4 OR verifier_id=$5) AND ($6::integer IS NULL OR evidence_version=$6)`,
+    `SELECT verifier_id,group_id,approved FROM stelli_check_votes WHERE member_id=$1 AND habit=$2 AND period=$3
+       AND (group_id=$4 OR verifier_id=$5) AND ($6::integer IS NULL OR evidence_version IS NULL OR evidence_version=$6)`,
     [member, habit, period, groupId, user.id, version],
   );
-  const typedVotes = votes.rows as { verifier_id: string; group_id: string | null }[];
+  const typedVotes = votes.rows as { verifier_id: string; group_id: string | null; approved: boolean }[];
   if (typedVotes.some((vote) => vote.verifier_id === user.id && vote.group_id !== null))
     throw new HttpError(409, 'You already verified this item for the selected period.');
-  if (typedVotes.filter((vote) => vote.group_id === groupId).length >= access.target)
+  const approvalCount = typedVotes.filter((vote) => vote.group_id === groupId && vote.approved).length;
+  if (approvalCount >= access.target)
     throw new HttpError(409, 'This item is already verified for the selected group.');
-  await db.query(`INSERT INTO stelli_check_votes(member_id,habit,period,verifier_id,group_id,evidence_version)
-    VALUES($1,$2,$3,$4,$5,$6)
+  let driveId: string | null = null;
+  if (screenshot) {
+    const bytes = Buffer.from(await screenshot.arrayBuffer());
+    const mime = attachmentMime(bytes);
+    if (!mime.startsWith('image/')) throw new HttpError(400, 'Choose an image screenshot.');
+    const folder = (await db.query('SELECT value FROM settings WHERE key=$1',
+      [uploadDestinationKey(STELLI_SEEN_UPLOAD)])).rows[0]?.value?.folderId;
+    if (!folder) throw new HttpError(503, 'Ask your admin to configure the StelliSeenEvidence Drive folder.');
+    const name = screenshot.name.replace(/[^a-z0-9._-]/gi, '_').slice(-100) || 'screenshot';
+    driveId = (await saveDriveAttachment(bytes, mime, 'StelliSeen_' + entry.id + '_' + user.id + '_' + name, folder)).id;
+  }
+  await db.query(`INSERT INTO stelli_check_votes(member_id,habit,period,verifier_id,group_id,evidence_version,approved,screenshot_drive_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT(member_id,habit,period,verifier_id) DO UPDATE SET
-    group_id=excluded.group_id,evidence_version=excluded.evidence_version
+    group_id=excluded.group_id,evidence_version=excluded.evidence_version,approved=excluded.approved,screenshot_drive_id=excluded.screenshot_drive_id
     WHERE stelli_check_votes.group_id IS NULL OR stelli_check_votes.evidence_version IS DISTINCT FROM excluded.evidence_version`,
-    [member, habit, period, user.id, groupId, version]);
-  await audit(user.id, 'stelliCheck.verify', member, { habit, period, group: groupId, evidenceVersion: version }, db);
+    [member, habit, period, user.id, groupId, version, approved, driveId]);
+  if (section === 'care' && approved && approvalCount + 1 >= access.target) {
+    const changed = await db.query("UPDATE logs SET status='confirmed',updated_at=now() WHERE id=$1 AND version=$2 AND NOT removed RETURNING id", [entry.id, entry.version]);
+    if (!changed.rows.length) throw new HttpError(409, 'The submission changed. Reload and review it again.');
+  }
+  await audit(user.id, 'stelliCheck.verify', member, { habit, period, group: groupId, evidenceVersion: version, approved }, db);
 }
 
 const financialKeys = ['gift', 'offering', 'tithes', 'bob', 'net'] as const;

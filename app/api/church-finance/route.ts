@@ -13,7 +13,7 @@ type Giving = {
   period: string; status: string; timezone: string; group_ids: string[];
   care_tithe_group_id: string | null;
   data: { amounts?: Record<string, number> };
-  group_review: string | null; group_decision: string | null; group_feedback: string | null;
+  was_flagged: boolean; group_review: string | null; group_decision: string | null; group_feedback: string | null;
   church_decision: string | null; church_feedback: string | null; own_review_stages: string[];
 };
 const fields = ['gift', 'offering', 'tithes', 'bob', 'net'];
@@ -47,17 +47,19 @@ async function access() {
   const user = await requireUser();
   const scope = await memberships(user.id);
   const admin = user.roles.includes('admin');
-  const church = admin || user.roles.includes('auditor');
+  const churchWrite = admin || user.roles.includes('auditor');
+  const church = churchWrite || user.roles.includes('pastor');
   const local = scope.filter((group) => group.kind === 'care' && group.roles.includes('auditor'))
     .map((group) => group.group_id);
   if (!church && !local.length) throw new HttpError(403, 'Auditor access required.');
-  return { user, scope, admin, church, local };
+  return { user, scope, admin, church, churchWrite, local };
 }
 
 async function giving(db: Db, period: string, actor: string, ids: string[], includeUnassigned = false, lock = false) {
   return (await db.query(
     `SELECT l.id,l.version,l.member_id,m.name,m.pcm,m.timezone,l.habit,l.period,l.status,l.group_ids,
       l.care_tithe_group_id,l.data-'journal'-'notes'-'extraActions' AS data,
+      EXISTS(SELECT 1 FROM reviews old WHERE old.log_id=l.id AND old.version<l.version AND old.decision='flagged') AS was_flagged,
       gr.id AS group_review,gr.decision AS group_decision,gr.reason AS group_feedback,
       cr.decision AS church_decision,cr.reason AS church_feedback,
       ARRAY(SELECT DISTINCT stage FROM reviews WHERE log_id=l.id AND version=l.version AND reviewer_id=$2 AND stage IS NOT NULL) AS own_review_stages
@@ -112,14 +114,19 @@ export async function GET(request: Request) {
       const entries = logs.filter((log) => log.care_tithe_group_id === group.id);
       const report = snapshot(entries);
       const saved = (audits.rows as {
-        group_id: string; snapshot: { signature: string }; status: string;
+        group_id: string; snapshot: { signature: string; amounts?: Record<string, number>; level2Bob?: number; level2BobReason?: string; careGroupTotal?: number }; status: string;
         group_note: string; church_note: string; group_reviewer: string;
       }[]).find((row) => row.group_id === group.id);
       const current = report.signature === saved?.snapshot.signature &&
         !(saved?.status === 'verified' && entries.some((log) => log.church_decision === 'flagged'));
       return {
-        ...group, ...report, canSubmit: ctx.admin || ctx.local.includes(group.id),
+        ...group, ...report,
+        level2Bob: saved?.snapshot.level2Bob ?? 0,
+        level2BobReason: saved?.snapshot.level2BobReason ?? '',
+        careGroupTotal: saved?.snapshot.careGroupTotal ?? report.amounts.net,
+        canSubmit: ctx.admin || ctx.local.includes(group.id),
         status: saved ? (current || saved.status === 'correction' ? saved.status : 'changed') : 'draft',
+        submittedAmounts: saved?.snapshot.amounts ?? null,
         groupNote: saved?.group_note || '', churchNote: saved?.church_note || '',
         differentChurchReviewer: Boolean(saved && saved.group_reviewer !== ctx.user.id),
         groupVerified: entries.filter((log) => log.group_decision === 'confirmed').length,
@@ -131,21 +138,17 @@ export async function GET(request: Request) {
         bob: bob.rows.filter((row: { group_id: string }) => row.group_id === group.id),
       };
     });
-    const declared = totals(logs);
-    const verified = reports.reduce((total, row) => total + (row.status === 'verified' ? row.amounts.net : 0), 0);
-    const spent = expenses?.rows.reduce((total: number, row: { amount_cents: string }) => total + Number(row.amount_cents), 0) ?? 0;
     return Response.json({
-      church: ctx.church, admin: ctx.admin, period, reports,
+      church: ctx.church, churchWrite: ctx.churchWrite, admin: ctx.admin, period, reports,
       unassigned: logs.filter((row) => !row.care_tithe_group_id).map(({ id, name, pcm, data }) =>
         ({ id, name, pcm, amount: data.amounts?.net ?? 0 })),
       expenses: expenses?.rows ?? [], receiptFolderReady: driveConfigured() && Boolean(folder?.rows[0]?.value?.folderId),
-      summary: { declared, verified, spent, balance: verified - spent },
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) { return failure(error); }
 }
 
 async function expense(request: Request, ctx: Awaited<ReturnType<typeof access>>) {
-  if (!ctx.church) throw new HttpError(403, 'Church auditor access required.');
+  if (!ctx.churchWrite) throw new HttpError(403, 'Church auditor access required.');
   const bytesIn = await boundedBody(request, ATTACHMENT_MAX_BYTES + 32_768);
   let form: FormData;
   try {
@@ -164,28 +167,34 @@ async function expense(request: Request, ctx: Awaited<ReturnType<typeof access>>
     throw new HttpError(400, 'Reload the expense form and try again.');
   if (!validDay(date) || date > churchDate() || !description)
     throw new HttpError(400, 'Enter a past or current expense date and description.');
-  if (!(receipt instanceof File) || !receipt.size || receipt.size > ATTACHMENT_MAX_BYTES)
+  const attachment = receipt instanceof File && receipt.size > 0 ? receipt : null;
+  if (attachment && attachment.size > ATTACHMENT_MAX_BYTES)
     throw new HttpError(400, 'Choose a receipt image or PDF up to 10 MB.');
-  const bytes = Buffer.from(await receipt.arrayBuffer());
-  const mime = attachmentMime(bytes);
   await transaction(async (db: Db) => {
     await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [ctx.user.id]);
     if ((await db.query('SELECT 1 FROM church_expenses WHERE id=$1 AND recorded_by=$2', [id, ctx.user.id])).rows.length)
       return;
-    const folder = (await db.query('SELECT value FROM settings WHERE key=$1',
+    let receiptName = '';
+    let receiptDriveId = '';
+    if (attachment) {
+      const bytes = Buffer.from(await attachment.arrayBuffer());
+      const mime = attachmentMime(bytes);
+      const folder = (await db.query('SELECT value FROM settings WHERE key=$1',
       [uploadDestinationKey(CHURCH_EXPENSE_UPLOAD)])).rows[0]?.value?.folderId;
     if (!folder) throw new HttpError(503, 'Set a Google Drive folder for StelliChurchExpense in StelliAd → Upload destinations.');
-    const receiptName = receipt.name.replace(/[^a-z0-9._-]/gi, '_').slice(-100) || 'receipt';
+      receiptName = attachment.name.replace(/[^a-z0-9._-]/gi, '_').slice(-100) || 'receipt';
     const bearer = await driveToken();
     const location = await beginDriveUpload(bearer, folder, date + '_' + id + '_' + receiptName, mime, bytes.length);
     const progress = await driveUploadProgress(bearer, location, bytes.length, mime, {
       start: 0, end: bytes.length - 1, body: bytes,
     }).catch(() => driveUploadProgress(bearer, location, bytes.length, mime));
     if (!progress.file) throw new HttpError(503, 'Drive did not finish saving the receipt. Try again.');
+      receiptDriveId = progress.file.id;
+    }
     await db.query(
       `INSERT INTO church_expenses(id,expense_date,description,amount_cents,receipt_name,receipt_drive_id,recorded_by)
        VALUES($1,$2,$3,$4,$5,$6,$7)`,
-      [id, date, description, paid, receiptName, progress.file.id, ctx.user.id],
+      [id, date, description, paid, receiptName, receiptDriveId, ctx.user.id],
     );
     await audit(ctx.user.id, 'churchExpense.record', id, { date, amount: paid }, db);
   });
@@ -206,7 +215,7 @@ export async function POST(request: Request) {
     const group = String(body.group || '');
     const feedback = note(body.note);
     const canSubmit = ctx.admin || ctx.local.includes(group);
-    if (!ctx.church && !canSubmit) throw new HttpError(403, 'This care group is outside your scope.');
+    if (!ctx.churchWrite && !canSubmit) throw new HttpError(403, 'This care group is outside your scope.');
     await transaction(async (db: Db) => {
       const exists = await db.query("SELECT id FROM groups WHERE id=$1 AND kind='care' FOR UPDATE", [group]);
       if (!exists.rows.length) throw new HttpError(404, 'Care group not found.');
@@ -259,12 +268,18 @@ export async function POST(request: Request) {
           throw new HttpError(409, 'Verify each declaration and resolve all entry corrections before submitting.');
         if (prior?.snapshot.signature === report.signature && ['submitted','verified'].includes(prior.status))
           throw new HttpError(409, 'This summary has already been submitted.');
+        let level2Bob: number;
+        try { level2Bob = cents(body.level2Bob || '0'); }
+        catch (error) { throw new HttpError(400, (error as Error).message); }
+        const level2BobReason = note(body.level2BobReason);
+        if (level2Bob && !level2BobReason) throw new HttpError(400, 'Enter the reason for the Level 2 BoB expense.');
+        const saved = { ...report, level2Bob, level2BobReason, careGroupTotal: report.amounts.net - level2Bob };
         await db.query(
           `INSERT INTO care_tithe_audits(group_id,period,snapshot,status,group_reviewer,group_note)
            VALUES($1,$2,$3,'submitted',$4,$5) ON CONFLICT(group_id,period) DO UPDATE SET
            snapshot=excluded.snapshot,status='submitted',group_reviewer=excluded.group_reviewer,
            group_note=excluded.group_note,church_reviewer=NULL,church_note='',updated_at=now()`,
-          [group, period, JSON.stringify(report), ctx.user.id, feedback],
+          [group, period, JSON.stringify(saved), ctx.user.id, feedback],
         );
       } else if (body.action === 'reviewChurch') {
         if (!ctx.church) throw new HttpError(403, 'Church auditor access required.');

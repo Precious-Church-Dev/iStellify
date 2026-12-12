@@ -33,7 +33,8 @@ const assignedVerifier = (group: Membership) => servesGroup(group) || captainsGr
 
 export function assignedCheckGroups(scope: Membership[], section: CheckSection) {
   return scope.filter((group) => section === 'tithes' ? groupAuditor(group) :
-    assignedVerifier(group) || (section === 'family' && leadsFamily(group)));
+    section === 'care' ? servesGroup(group) :
+      assignedVerifier(group) || (section === 'family' && leadsFamily(group)));
 }
 
 export function checkSections(user: Person, scope: Membership[]): CheckSection[] {

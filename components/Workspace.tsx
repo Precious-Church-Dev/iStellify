@@ -440,9 +440,12 @@ export default function Workspace() {
                 : 'admin',
     );
   }
+  function checkModule(section: CheckSection) {
+    return section === 'care' ? 'care' : section === 'tithes' ? 'finance' : 'church';
+  }
   function openCheck(section: CheckSection) {
     if (!allowedChecks.includes(section)) return;
-    openModule('church');
+    openModule(checkModule(section));
     setCheckSection(section);
     setView('check');
   }
@@ -699,15 +702,17 @@ export default function Workspace() {
               module={moduleId as 'care' | 'share' | 'church'}
               state={s}
               onReview={() => go('review')}
-              checkSections={moduleId === 'church' ? allowedChecks : []}
+              checkSections={allowedChecks.filter((section) => checkModule(section) === moduleId)}
               onCheck={openCheck}
               onRefresh={refresh}
               churchCalendar={moduleId === 'church' ? <ChurchCalendar state={s} act={act} onRefresh={refresh} /> : undefined}
             />
           )}
           {view === 'check' && allowedChecks.includes(checkSection) && (
-            <StelliCheck sections={allowedChecks} section={checkSection} onSection={openCheck}
-              onBack={() => openModule('church')} admin={u.roles.includes('admin')} />
+            <StelliCheck key={moduleId}
+              sections={allowedChecks.filter((section) => checkModule(section) === moduleId)}
+              section={checkSection} onSection={openCheck}
+              onBack={() => openModule(checkModule(checkSection))} admin={u.roles.includes('admin')} />
           )}
           {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
           {activityUnlock?.history_from && activityUnlock.history_through && (
@@ -874,12 +879,14 @@ export default function Workspace() {
                   )}
                 </div>
               </section>
-              {(accountRoles.some((role) => ['admin', 'auditor'].includes(role)) ||
+              {allowedChecks.includes('tithes') && <button type="button" className="button secondary"
+                onClick={() => openCheck('tithes')}>Finance group verification</button>}
+              {(accountRoles.some((role) => ['admin', 'auditor', 'pastor'].includes(role)) ||
                 (s.roleScope || s.scope).some((group: any) => group.kind === 'care' && group.roles.includes('auditor'))) && (
                 <ChurchFinance day={activeDate} revision={financeRevision}
                   groupAudit={accountRoles.includes('admin') || (s.roleScope || s.scope).some((group: any) =>
                     group.kind === 'care' && group.roles.includes('auditor'))}
-                  churchAudit={accountRoles.some((role) => ['admin', 'auditor'].includes(role))}
+                  churchAudit={accountRoles.some((role) => ['admin', 'auditor', 'pastor'].includes(role))}
                   onReview={setReviewing} />
               )}
               {(s.finance.length > 0 ||
@@ -1572,13 +1579,13 @@ export default function Workspace() {
               )}
             </>
           )}
-          {['admin', 'care', 'share'].includes(moduleId) &&
+          {['admin', 'share'].includes(moduleId) &&
             view !== 'review' &&
             u.roles.some((r: string) => ['admin', 'pastor', 'servant', 'captain'].includes(r)) && (
               <UnlockQueue state={s} act={act} />
             )}
           {(['light', 'groups', 'review'].includes(view) ||
-            (['care', 'share'].includes(moduleId) && view === 'ministry')) && (
+            (moduleId === 'share' && view === 'ministry')) && (
             <NudgePanel state={s} act={act} />
           )}
           <footer className="content-footer">
