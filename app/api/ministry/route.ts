@@ -39,13 +39,13 @@ export async function GET(req: Request) {
       publisher = leader || u.roles.includes('admin');
     const all = (
       await query(
-        'SELECT i.*,m.name AS author_name,m.pcm AS author_pcm FROM ministry_items i JOIN members m ON m.id=i.owner_id WHERE i.module=$1 AND (i.group_id=$2 OR (i.group_id IS NULL AND $2::text IS NULL)) ORDER BY i.updated_at DESC LIMIT 300',
+        'SELECT i.*,m.name AS author_name,m.pcm AS author_pcm FROM ministry_items i JOIN members m ON m.id=i.owner_id WHERE i.module=$1 AND i.removed_at IS NULL AND (i.group_id=$2 OR (i.group_id IS NULL AND $2::text IS NULL)) ORDER BY i.updated_at DESC LIMIT 300',
         [module, selected],
       )
     ).rows;
     const items = all.filter((i: any) => readsMinistryItem(u, c.scope, i));
     const completedMedia = module === 'church' ? (await query(
-      'SELECT item_id FROM church_media_completion WHERE member_id=$1', [u.id],
+      'SELECT c.item_id FROM church_media_completion c JOIN ministry_items i ON i.id=c.item_id WHERE c.member_id=$1 AND i.removed_at IS NULL', [u.id],
     )).rows.map((row: { item_id: string }) => row.item_id) : [];
     const members = selected
       ? (
@@ -83,7 +83,7 @@ export async function GET(req: Request) {
       selected,
       leader,
       publisher,
-      songPublisher: module === 'church' && u.roles.includes('admin'),
+      mediaAdmin: module === 'church' && u.roles.includes('admin'),
       items,
       members,
       testimonials,
@@ -133,16 +133,30 @@ export async function POST(req: Request) {
       });
       return Response.json({ ok: true });
     }
+    if (b.action === 'removeMedia') {
+      if (module !== 'church' || !u.roles.includes('admin'))
+        throw new HttpError(403, 'Only administrators can remove church media.');
+      if (typeof b.id !== 'string' || !b.id) throw new HttpError(400, 'Choose a media entry to remove.');
+      await transaction(async (db: { query: typeof query }) => {
+        const removed = await db.query(
+          "UPDATE ministry_items SET removed_at=now() WHERE id=$1 AND module='church' AND group_id IS NULL AND kind IN ('view','slides','song') AND removed_at IS NULL RETURNING kind",
+          [b.id],
+        );
+        if (!removed.rows.length) throw new HttpError(404, 'This media item is unavailable.');
+        await audit(u.id, 'ministry.media.remove', b.id, { kind: removed.rows[0].kind }, db);
+      });
+      return Response.json({ ok: true });
+    }
     if (b.action === 'completeMedia') {
       if (module !== 'church' || typeof b.completed !== 'boolean')
         throw new HttpError(400, 'Choose a church resource and completion status.');
-      const item = (await query(
-        "SELECT * FROM ministry_items WHERE id=$1 AND module='church' AND group_id IS NULL AND kind IN ('view','slides')",
-        [String(b.id || '')],
-      )).rows[0];
-      if (!item || !readsMinistryItem(u, c.scope, item) || !churchMediaEmbed(item.data.url, item.kind))
-        throw new HttpError(404, 'This media item is unavailable.');
-      await transaction(async (db: any) => {
+      await transaction(async (db: { query: typeof query }) => {
+        const item = (await db.query(
+          "SELECT * FROM ministry_items WHERE id=$1 AND module='church' AND group_id IS NULL AND kind IN ('view','slides') AND removed_at IS NULL FOR SHARE",
+          [String(b.id || '')],
+        )).rows[0];
+        if (!item || !readsMinistryItem(u, c.scope, item) || !churchMediaEmbed(item.data.url, item.kind))
+          throw new HttpError(404, 'This media item is unavailable.');
         await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [u.id]);
         if (b.completed) {
           await db.query(
@@ -161,7 +175,7 @@ export async function POST(req: Request) {
     }
     if (b.action === 'state') {
       const old = (
-        await query('SELECT * FROM ministry_items WHERE id=$1 AND module=$2', [b.id, module])
+        await query('SELECT * FROM ministry_items WHERE id=$1 AND module=$2 AND removed_at IS NULL', [b.id, module])
       ).rows[0] as any;
       if (
         !old ||
@@ -171,7 +185,7 @@ export async function POST(req: Request) {
       )
         throw new HttpError(403, 'You cannot change this item.');
       if (!['todo', 'doing', 'done'].includes(b.state)) throw new HttpError(400, 'Invalid status.');
-      await query('UPDATE ministry_items SET state=$1,updated_at=now() WHERE id=$2', [
+      await query('UPDATE ministry_items SET state=$1,updated_at=now() WHERE id=$2 AND removed_at IS NULL', [
         b.state,
         b.id,
       ]);
