@@ -285,6 +285,10 @@ legend {
   max-width: 480px;
   color: var(--muted);
 }
+.stelli-reference { margin: 1rem 0; }
+.stelli-reference img { display: block; width: 100%; height: auto; border-radius: 0.5rem; }
+.stelli-reference.schedule img { max-width: 56rem; }
+
 /* Sign in */
 .login {
   min-height: 100vh;

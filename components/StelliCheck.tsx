@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useEffect, useState } from 'react';
 import { addDays } from '@/lib/cards';
 import { churchDate, weekStart } from '@/lib/domain';
@@ -9,7 +10,8 @@ import AttachmentList from './AttachmentList';
 type Activity = {
   id: string; pcm: string; name: string; habit: string; familyId: string; family: string;
   submitted: number; progress: number; target: number; canVerify: boolean; attachments: string[];
-  answers: string[]; evidenceVersion: number | null;
+  rejected: boolean; screenshots: string[]; rating?: number; comment?: string; attendance?: string; support?: string;
+  notes: { label: string; text: string }[]; answers: string[]; evidenceVersion: number | null;
 };
 type Finance = {
   signature: string; stage: 'group' | 'church' | null; canVerify: boolean;
@@ -27,19 +29,20 @@ function indicator(progress: number, target: number, submitted: boolean) {
   return progress >= target ? progress + '/' + target + ' Verified' : progress + '/' + target + ' Pending';
 }
 
-export default function StelliCheck({ sections, section, onSection, onBack, admin }: {
-  sections: CheckSection[]; section: CheckSection; onSection: (section: CheckSection) => void;
-  onBack: () => void; admin: boolean;
+export default function StelliCheck({ sections = [], section, onSection, onBack, admin = false, initialGroup }: {
+  sections?: CheckSection[]; section: CheckSection; onSection?: (section: CheckSection) => void;
+  onBack?: () => void; admin?: boolean; initialGroup?: string;
 }) {
   const today = churchDate();
   const [week, setWeek] = useState(weekStart(today));
   const [month, setMonth] = useState(today.slice(0, 7));
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [selection, setSelection] = useState<Partial<Record<CheckSection, string>>>({});
+  const [selection, setSelection] = useState<Partial<Record<CheckSection, string>>>(() => ({ [section]: initialGroup }));
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState('');
+  const [screenshots, setScreenshots] = useState<Record<string, File>>({});
   const [onlyActionable, setOnlyActionable] = useState(false);
   const period = section === 'share' ? month : week;
   const chosenGroup = selection[section];
@@ -63,18 +66,30 @@ export default function StelliCheck({ sections, section, onSection, onBack, admi
     return () => controller.abort();
   }, [section, period, chosenGroup, refresh]);
 
-  async function update(key: string, action: Record<string, unknown>) {
+  async function update(key: string, action: Record<string, unknown>, screenshot?: File) {
     setError('');
     setStatus('');
     setBusy(key);
     try {
+      const fields = { section, period, group: data?.group?.group_id, ...action };
+      const form = new FormData();
+      if (screenshot) {
+        for (const [name, value] of Object.entries(fields)) if (value != null) form.set(name, String(value));
+        form.set('screenshot', screenshot);
+      }
       const response = await fetch('/api/stelli-check', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ section, period, group: data?.group?.group_id, ...action }),
+        ...(screenshot ? { body: form } : {
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw Error(result.error);
+      if (screenshot) setScreenshots((previous) => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
       setStatus(action.action === 'shareAudit' ? 'Audit setting saved.' : 'Verification saved.');
       setRefresh((value) => value + 1);
     } catch (failure) {
@@ -126,19 +141,29 @@ export default function StelliCheck({ sections, section, onSection, onBack, admi
 
   return <div className="ministry">
     <section className="panel">
-      <button type="button" className="text-button" onClick={onBack}>Back to StelliChurch</button>
-      <h2>StelliCheck</h2>
-      <nav className="module-tabs" aria-label="StelliCheck sections">
+      {onBack && <button type="button" className="text-button" onClick={onBack}>
+        {section === 'tithes' ? 'Back to StelliTithes' : 'Back to StelliChurch'}
+      </button>}
+      <h2>{CHECK_LABELS[section]}</h2>
+      {section === 'care' && <details className="stelli-reference schedule">
+        <summary>StelliLight schedule</summary>
+        <p>See the submission and review windows for each StelliCard.</p>
+        <a href="/assets/StelliSched.jpeg" target="_blank" rel="noreferrer">
+          <Image src="/assets/StelliSched.jpeg" width={896} height={1200}
+            alt="StelliLight schedule with member submission, locking and reviewer windows for nine cards." />
+        </a>
+      </details>}
+      {sections.length > 1 && <nav className="module-tabs" aria-label="StelliCheck sections">
         {sections.map((item) => <button type="button" key={item} className={item === section ? 'active' : ''}
           aria-pressed={item === section} disabled={Boolean(busy)}
           onClick={() => {
-            onSection(item);
+            onSection?.(item);
             setStatus('');
             setError('');
             setOnlyActionable(false);
           }}>{CHECK_LABELS[item]}</button>)}
-      </nav>
-      {groups.length > 1 && <label>Group
+      </nav>}
+      {onBack && groups.length > 1 && <label>Group
         <select value={chosenGroup ?? data?.group?.group_id ?? groups[0].group_id} disabled={Boolean(busy)}
           onChange={(event) => {
             setSelection((previous) => ({ ...previous, [section]: event.target.value }));
@@ -151,7 +176,7 @@ export default function StelliCheck({ sections, section, onSection, onBack, admi
           </option>)}
         </select>
       </label>}
-      {groups.length === 1 && <p>Group <strong>{groups[0].name}</strong></p>}
+      {onBack && groups.length === 1 && <p>Group <strong>{groups[0].name}</strong></p>}
       <label>{section === 'share' ? 'Reporting month' : 'Choose a date in the reporting week'}
         <input type={section === 'share' ? 'month' : 'date'} value={period}
           max={section === 'share' ? today.slice(0, 7) : today} disabled={Boolean(busy)}
@@ -191,7 +216,7 @@ export default function StelliCheck({ sections, section, onSection, onBack, admi
           <table>
             <thead><tr><th>Member</th><th>Activity</th><th>Submissions</th><th>Verification</th><th>Evidence</th><th>Action</th></tr></thead>
             <tbody>{family.rows.map((row) => {
-              const key = row.id + ':' + row.habit;
+              const key = [data.group?.group_id, period, row.id, row.habit].join(':');
               return <tr key={key}>
                 <td><strong>{row.name}</strong><small>{row.pcm}</small></td>
                 <td>{row.habit}</td><td>{row.submitted}</td>
@@ -200,17 +225,49 @@ export default function StelliCheck({ sections, section, onSection, onBack, admi
                 </span></td>
                 <td>
                   <AttachmentList ids={row.attachments} />
+                  {row.rating != null && <p>Rating {row.rating}/5</p>}
+                  {row.comment && <p className="review-answer">{row.comment}</p>}
+                  {row.support === 'prayer' && <p>Request Prayer</p>}
+                  {row.support === 'counsel' && <p>Request Counselling</p>}
+                  {row.attendance && <p>{row.attendance}</p>}
+                  {row.screenshots.map((id) => <p key={id}>
+                    <a href={'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'}
+                      target="_blank" rel="noreferrer">Open UnSeen screenshot</a>
+                  </p>)}
                   {row.answers.length > 0 && <details open>
                     <summary>Read iSpeak answer</summary>
                     {row.answers.map((answer, index) => <p className="review-answer" key={index}>{answer}</p>)}
                   </details>}
-                  {row.habit === 'iNote' && row.submitted > 0 && !row.attachments.length && <small>No attachment submitted</small>}
+                  {row.notes.length > 0 && <details><summary>Read iNote</summary>
+                    {row.notes.map(({ label, text }) => <p className="review-answer" key={label}><strong>{label}</strong> {text}</p>)}
+                  </details>}
+                  {row.habit === 'iNote' && section === 'care' && row.submitted > 0 && !row.attachments.length && !row.notes.length && <small>No note evidence submitted</small>}
                 </td>
-                <td>{row.canVerify && <button type="button" className="button secondary" disabled={Boolean(busy)}
+                <td>{row.rejected && <span>{row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}</span>}
+                  {row.canVerify && <button type="button" className="button secondary" disabled={Boolean(busy)}
                   aria-label={'Verify ' + row.habit + ' for ' + row.name}
                   onClick={() => void update(key, { member: row.id, habit: row.habit, evidenceVersion: row.evidenceVersion })}>
-                  {busy === key ? 'Verifying…' : 'Verify'}
-                </button>}</td>
+                  {row.habit === 'iRate' ? 'Mark Reviewed' : row.habit === 'iPraise' ? 'StelliSeen' : section === 'care' ? 'Verified' : 'Verify'}
+                </button>}
+                  {row.canVerify && row.habit === 'iPraise' && <label>Optional UnSeen screenshot
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/heic" disabled={Boolean(busy)}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        setScreenshots((previous) => {
+                          const next = { ...previous };
+                          if (file) next[key] = file;
+                          else delete next[key];
+                          return next;
+                        });
+                      }} />
+                  </label>}
+                  {row.canVerify && section === 'care' && row.habit !== 'iRate' &&
+                    <button type="button" className="button secondary" disabled={Boolean(busy)}
+                      onClick={() => void update(key, { member: row.id, habit: row.habit,
+                        evidenceVersion: row.evidenceVersion, approved: false }, screenshots[key])}>
+                      {row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}
+                    </button>}
+                </td>
               </tr>;
             })}</tbody>
           </table>

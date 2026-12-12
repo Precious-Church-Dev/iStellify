@@ -52,10 +52,10 @@ test('leader sections never become ordinary group content', () => {
   );
 });
 
-test('privileged modules are hidden from members and Pastor without a financial role', () => {
+test('finance oversight is visible to Pastor while admin access remains restricted', () => {
   for (const id of ['finance', 'admin'] as const) {
     assert.equal(moduleAllowed(id, member, 0), false);
-    assert.equal(moduleAllowed(id, { ...member, roles: ['pastor'] }, 0), false);
+    assert.equal(moduleAllowed(id, { ...member, roles: ['pastor'] }, 0), id === 'finance');
     assert.equal(moduleAllowed(id, { ...member, roles: ['auditor'] }, 0), true);
   }
   assert.equal(memberSections(false)[0].label, 'StelliStat');
