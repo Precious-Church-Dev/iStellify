@@ -460,19 +460,19 @@ for (const [kind, url] of [
   ['song', 'https://drive.google.com/file/d/SyntheticSong/view'],
 ]) {
   const { id } = await ministry(admin, { kind, title: 'Synthetic ' + kind, data: { url } });
-  assert.ok((await ministry(member)).items.some((entry) => entry.id === id));
-  await ministry(member, { action: 'removeMedia', id }, 403);
+  assert.ok((await ministry(scopedMember)).items.some((entry) => entry.id === id));
+  await ministry(scopedMember, { action: 'removeMedia', id }, 403);
   let fragments;
   if (kind === 'view') {
-    await ministry(member, { action: 'completeMedia', id, completed: true });
-    fragments = (await call(member)).body.profile.stellar_fragments;
+    await ministry(scopedMember, { action: 'completeMedia', id, completed: true });
+    fragments = (await call(scopedMember)).body.profile.stellar_fragments;
   }
   await ministry(admin, { action: 'removeMedia', id });
-  assert.ok(!(await ministry(member)).items.some((entry) => entry.id === id));
+  assert.ok(!(await ministry(scopedMember)).items.some((entry) => entry.id === id));
   await ministry(admin, { action: 'removeMedia', id }, 404);
   if (kind === 'view') {
-    await ministry(member, { action: 'completeMedia', id, completed: false }, 404);
-    assert.equal((await call(member)).body.profile.stellar_fragments, fragments);
+    await ministry(scopedMember, { action: 'completeMedia', id, completed: false }, 404);
+    assert.equal((await call(scopedMember)).body.profile.stellar_fragments, fragments);
   }
 }
 console.log('PASS admins manage all three media tabs and removal preserves earned fragments');
