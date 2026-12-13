@@ -14,6 +14,11 @@ const config: NextConfig = {
           { key: 'Cache-Control', value: 'no-store' },
         ],
       },
+      {
+        source: '/api/attachments',
+        has: [{ type: 'query', key: 'preview', value: 'true' }],
+        headers: [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
+      },
     ];
   },
 };

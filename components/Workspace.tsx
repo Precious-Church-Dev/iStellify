@@ -1422,7 +1422,8 @@ export default function Workspace() {
                         </select>
                       </label>
                       <fieldset>
-                        <legend>Finance groups for the selected Care Groups</legend>
+                        <legend>Finance groups</legend>
+                        <p className="fine-print">For a Church Auditor, select only the groups where they may verify their own declaration.</p>
                         {s.admin.groups.filter((group: {kind:string}) => group.kind === 'finance').map((group: any) =>
                           <label key={group.id} className="check-card">
                             <input type="checkbox" name={'financeGroup:' + group.id} /> {group.name}
@@ -1687,19 +1688,37 @@ export default function Workspace() {
                   {reviewing.habit} · {reviewing.nickname || reviewing.name}
                 </h2>
                 <p className="muted">
-                  {reviewing.period} · Revision {reviewing.version}
+                  {reviewing.period}{reviewing.habit !== 'iTithes' && ' · Revision ' + reviewing.version}
                 </p>
               </div>
               <button className="icon-button" aria-label="Close" onClick={() => setReviewing(null)}>
                 <X />
               </button>
             </header>
-            <StelliLightSchedule habit={reviewing.habit} zone={reviewing.timezone || s.timezone} />
+            {reviewing.habit !== 'iTithes' && <StelliLightSchedule habit={reviewing.habit} zone={reviewing.timezone || s.timezone} />}
             <EntryDetails log={reviewing} />
             {SERVANT_VERIFIED_CARDS.includes(reviewing.habit) && (
               <p>{reviewing.servant_confirmations ?? 0} of {reviewing.servant_review_target ?? REQUIRED_SERVANT_REVIEWS} servant confirmations</p>
             )}
-            {reviewStage ? (
+            {reviewStage && reviewing.habit === 'iTithes' ? <>
+              <SimpleForm label="Verify total" onSubmit={async () => {
+                await act({ action: 'review', id: reviewing.id, version: reviewing.version, stage: reviewStage,
+                  decision: 'confirmed', received: ((reviewing.data.amounts?.net ?? 0) / 100).toFixed(2) });
+                setFinanceRevision((version) => version + 1);
+                setReviewing(null);
+              }}>{null}</SimpleForm>
+              <details>
+                <summary>Flag for correction</summary>
+                <SimpleForm label="Send correction" onSubmit={async ({ reason }) => {
+                  await act({ action: 'review', id: reviewing.id, version: reviewing.version, stage: reviewStage,
+                    decision: 'flagged', reason });
+                  setFinanceRevision((version) => version + 1);
+                  setReviewing(null);
+                }}>
+                  <label>Reason for correction <textarea name="reason" required /></label>
+                </SimpleForm>
+              </details>
+            </> : reviewStage ? (
               <SimpleForm
                 label={'Save ' + REVIEW_STAGE_LABELS[reviewStage] + ' review'}
                 onSubmit={async (d) => {
@@ -1710,7 +1729,6 @@ export default function Workspace() {
                     version: reviewing.version,
                     stage: reviewStage,
                   });
-                  if (reviewing.habit === 'iTithes') setFinanceRevision((value) => value + 1);
                   setReviewing(null);
                 }}
               >
@@ -1721,19 +1739,6 @@ export default function Workspace() {
                     <option value="flagged">Flag for correction</option>
                   </select>
                 </label>
-                {reviewing.habit === 'iTithes' && (
-                  <label>
-                    Actual amount received (PHP)
-                    <input
-                      type="number"
-                      step="0.01"
-                      name="received"
-                      min="0"
-                      required
-                      defaultValue={((reviewing.data.amounts?.net ?? 0) / 100).toFixed(2)}
-                    />
-                  </label>
-                )}
                 <label>
                   Comment or reason
                   <textarea name="reason" placeholder="Required when flagging an entry" />
@@ -1946,6 +1951,20 @@ function GroupPanels({
 }
 function EntryDetails({ log }: { log: any }) {
   const d = log.data;
+  if (log.habit === 'iTithes') {
+    const amounts = d.amounts ?? {};
+    return <>
+      <dl className="amount-breakdown">
+        <div><dt>Gift</dt><dd>{money(amounts.gift ?? 0)}</dd></div>
+        <div><dt>Offering</dt><dd>{money(amounts.offering ?? 0)}</dd></div>
+        <div><dt>Tithes</dt><dd>{money(amounts.tithes ?? 0)}</dd></div>
+        <div><dt>Less Breaking of Bread</dt><dd>{money(amounts.bob ? -amounts.bob : 0)}</dd></div>
+        <div><dt>Total</dt><dd><strong>{money(amounts.net ?? 0)}</strong></dd></div>
+      </dl>
+      {d.bobReason && <p><strong>Breaking of Bread reason</strong> · {d.bobReason}</p>}
+      <AttachmentList ids={cardAttachmentIds(d)} />
+    </>;
+  }
   return (
     <div className="entry-details">
       {Object.entries(d)

@@ -125,3 +125,14 @@ test('explicit finance scopes map to Care Groups and override older finance role
   assert.equal(canFinance(user, assigned, { member_id: 'other', group_ids: ['FCG004'],
     care_tithe_group_id: 'care-4', care_tithe_group_code: 'care:FCG004' }), false);
 });
+
+test('Church Auditors may group-verify their own declaration only with an explicit matching exception', () => {
+  const church = { ...member, roles: ['auditor'] };
+  const own = { member_id: church.id, habit: 'iTithes', group_ids: [], care_tithe_group_id: 'care-3', care_tithe_group_code: 'care:FCG003' };
+  const assigned: Membership[] = [{ group_id: 'finance-3', code: 'finance:FCG003', name: 'FCG003', kind: 'finance', roles: ['ownTithesAuditor'] }];
+  assert.deepEqual(reviewStages(church, assigned, own), ['groupAuditor']);
+  assert.deepEqual(reviewStages(church, [], own), []);
+  assert.deepEqual(reviewStages(church, assigned, { ...own, care_tithe_group_code: 'care:FCG004' }), []);
+  assert.deepEqual(reviewStages(church, assigned, { ...own, member_id: 'other' }), ['churchAuditor']);
+  assert.equal(isChurchTithesAuditor(church, assigned), true);
+});

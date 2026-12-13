@@ -224,7 +224,7 @@ export async function GET(req: Request) {
         ...downloadHeaders,
         'Content-Type': inline ? a.mime : 'application/octet-stream',
         'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${a.name}"`,
-        'Content-Security-Policy': "sandbox",
+        'Content-Security-Policy': inline && a.mime === 'application/pdf' ? "frame-ancestors 'self'" : "sandbox",
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },

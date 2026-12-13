@@ -6,6 +6,7 @@ function Attachment({ id, index, remove, disabled }: {
   id: string; index: number; remove?: (id: string) => void; disabled?: boolean;
 }) {
   const url = '/api/attachments?id=' + encodeURIComponent(id);
+  const [open, setOpen] = useState(false);
   const [file, setFile] = useState<{ name: string; mime: string }>();
   useEffect(() => {
     const controller = new AbortController();
@@ -16,16 +17,17 @@ function Attachment({ id, index, remove, disabled }: {
   }, [url]);
   const label = file?.name || 'Attachment ' + (index + 1);
   const preview = file && (/^image\/(jpeg|png|webp)$/.test(file.mime) || file.mime === 'application/pdf');
-  return <li>
-    {preview && file.mime.startsWith('image/') &&
-      <img src={url + '&preview=true'} alt="" width={84} height={64} loading="lazy"
-        style={{ objectFit: 'contain' }} />}
+  return <li className="attachment-list-item">
     <div className="inline-actions">
-      <a href={url + (preview ? '&preview=true' : '')} target="_blank" rel="noreferrer">{label}</a>
-      {preview && <a href={url} aria-label={'Download ' + label}>Download</a>}
+      {preview && <button type="button" className="text-button" aria-expanded={open}
+        onClick={() => setOpen(!open)}>{open ? 'Hide preview' : 'Preview'} · {label}</button>}
+      <a href={url} download aria-label={'Download ' + label}>{preview ? 'Download' : label + ' · Download'}</a>
       {remove && <button type="button" className="text-button" disabled={disabled}
         onClick={() => remove(id)} aria-label={'Remove ' + label}>Remove</button>}
     </div>
+    {preview && open && (file.mime === 'application/pdf'
+      ? <iframe className="attachment-preview-pdf" src={url + '&preview=true'} title={label} />
+      : <img className="attachment-preview-image" src={url + '&preview=true'} alt={label} />)}
   </li>;
 }
 
