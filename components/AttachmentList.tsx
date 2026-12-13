@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from 'react';
 
-function Attachment({ id, index, remove, disabled }: {
-  id: string; index: number; remove?: (id: string) => void; disabled?: boolean;
+function Attachment({ id, index, remove, disabled, previewByDefault }: {
+  id: string; index: number; remove?: (id: string) => void; disabled?: boolean; previewByDefault: boolean;
 }) {
   const url = '/api/attachments?id=' + encodeURIComponent(id);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(previewByDefault);
   const [file, setFile] = useState<{ name: string; mime: string }>();
   useEffect(() => {
     const controller = new AbortController();
@@ -31,10 +31,11 @@ function Attachment({ id, index, remove, disabled }: {
   </li>;
 }
 
-export default function AttachmentList({ ids, remove, disabled }: {
-  ids: string[]; remove?: (id: string) => void; disabled?: boolean;
+export default function AttachmentList({ ids, remove, disabled, previewByDefault = false }: {
+  ids: string[]; remove?: (id: string) => void; disabled?: boolean; previewByDefault?: boolean;
 }) {
   return ids.length > 0 && <ul aria-label="Attachments">
-    {ids.map((id, index) => <Attachment key={id} id={id} index={index} remove={remove} disabled={disabled} />)}
+    {ids.map((id, index) => <Attachment key={id} id={id} index={index} remove={remove} disabled={disabled}
+      previewByDefault={previewByDefault} />)}
   </ul>;
 }
