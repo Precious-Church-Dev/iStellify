@@ -1959,9 +1959,9 @@ function EntryDetails({ log }: { log: any }) {
         <div><dt>Offering</dt><dd>{money(amounts.offering ?? 0)}</dd></div>
         <div><dt>Tithes</dt><dd>{money(amounts.tithes ?? 0)}</dd></div>
         <div><dt>Less Breaking of Bread</dt><dd>{money(amounts.bob ? -amounts.bob : 0)}</dd></div>
+        {d.bobReason && <div><dt>Breaking of Bread reason</dt><dd>{d.bobReason}</dd></div>}
         <div><dt>Total</dt><dd><strong>{money(amounts.net ?? 0)}</strong></dd></div>
       </dl>
-      {d.bobReason && <p><strong>Breaking of Bread reason</strong> · {d.bobReason}</p>}
       <AttachmentList ids={cardAttachmentIds(d)} />
     </>;
   }
