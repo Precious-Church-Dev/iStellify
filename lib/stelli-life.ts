@@ -163,6 +163,17 @@ export function dueIntakes(config: LifeConfig, day: string) {
     }));
   });
 }
+export function intakeOutcome(due: ReturnType<typeof dueIntakes>, doses: Record<string, LifeData>) {
+  const required = due.filter((dose) => dose.required);
+  const taken = required.filter((dose) => doses[dose.key]?.taken === true).length;
+  const optionalTaken = due.filter((dose) => !dose.required && doses[dose.key]?.taken === true).length;
+  return {
+    required: required.length,
+    achieved: required.length ? taken === required.length : optionalTaken > 0,
+    summary: required.length ? taken + ' of ' + required.length + ' required intakes' :
+      optionalTaken + (optionalTaken === 1 ? ' optional intake taken' : ' optional intakes taken'),
+  };
+}
 export function lifeScheduled(config: LifeConfig, day: string) {
   if (config.cadence !== 'daily') return true;
   return !config.optional && config.days.includes(dayIndex(day)) &&
@@ -192,6 +203,13 @@ export function localInstant(value: unknown, zone: string) {
   return null;
 }
 
+export function activityLocalTime(local: unknown, instant: unknown, zone: string) {
+  if (localInstant(local, zone)) return String(local);
+  if (typeof instant !== 'string' || !Number.isFinite(Date.parse(instant))) return '';
+  const { day, minutes } = localClock(new Date(instant), zone);
+  return day + 'T' + String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+}
+
 export function lifeResult(type: string, config: LifeConfig, day: string, input: LifeData, now: Date) {
   const tracker = trackerFor(type);
   const values: LifeData = { notes: text(input.notes, 4000) };
@@ -199,6 +217,7 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
   let summary = '';
   let actualOn = day;
   let actualAt = input.actualAt ? localInstant(input.actualAt, config.zone) : null;
+  let overnightSleep = false;
   if ((input.actualAt && !actualAt) || (actualAt && actualAt > now))
     throw Error('Enter a valid activity time that has already occurred.');
   const number = (raw: unknown, integer = false) => {
@@ -208,12 +227,14 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
   };
   if (tracker === 'sleep' || tracker === 'fast' || (tracker === 'nap' && (input.start || input.end))) {
     const start = localInstant(input.start, config.zone), end = localInstant(input.end, config.zone);
-    if (!start || !end || end <= start || end > now) throw Error('Enter a valid start and a later end that has already occurred.');
+    if (!start || !end || end <= start) throw Error('Enter a valid start and a later end.');
+    if (end > now) throw Error('The end time is still in the future. Save a draft and finalize after the activity ends.');
     const elapsed = Math.round((end.getTime() - start.getTime()) / 60000);
     const minutes = tracker === 'sleep' ? number(input.minutes, true) : elapsed;
     if (minutes > elapsed) throw Error('Actual sleep minutes cannot exceed the recorded interval.');
     const endDay = localClock(end, config.zone).day;
-    if (lifePeriod(config.cadence, endDay) !== lifePeriod(config.cadence, day))
+    overnightSleep = tracker === 'sleep' && localClock(start, config.zone).day === day && endDay === addDays(day, 1);
+    if (!overnightSleep && lifePeriod(config.cadence, endDay) !== lifePeriod(config.cadence, day))
       throw Error('Log this interval in the period in which it ended.');
     const plannedStartDay = config.startTime > config.time ? addDays(endDay, -1) : endDay;
     const plannedStart = localInstant(plannedStartDay + 'T' + config.startTime, config.zone);
@@ -273,12 +294,9 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
         throw Error('Enter the actual date and time for each recorded intake.');
       doses[dose.key] = { taken: item.taken, time: takenAt ? item.time : '', takenAt: takenAt?.toISOString(), notes: text(item.notes, 500) };
     }
-    const required = due.filter((dose) => dose.required);
     if (!Object.keys(doses).length) throw Error('Record at least one scheduled or optional intake.');
-    const taken = required.filter((dose) => doses[dose.key]?.taken === true).length;
     values.doses = doses;
-    achieved = required.length > 0 && taken === required.length;
-    summary = taken + ' of ' + required.length + ' required intakes';
+    ({ achieved, summary } = intakeOutcome(due, doses));
   } else if (tracker === 'weight') {
     const unit = input.weightUnit === 'lb' ? 'lb' : 'kg';
     const weight = number(input.weight);
@@ -321,7 +339,7 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
   }
   if (actualAt) {
     actualOn = localClock(actualAt, config.zone).day;
-    if (lifePeriod(config.cadence, actualOn) !== lifePeriod(config.cadence, day))
+    if (!overnightSleep && lifePeriod(config.cadence, actualOn) !== lifePeriod(config.cadence, day))
       throw Error('Record an activity time within the selected period.');
     values.actualAt = actualAt.toISOString();
     values.actualLocal = typeof input.actualAt === 'string' ? input.actualAt : undefined;

@@ -1,11 +1,11 @@
 'use client';
 import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
-import { dueIntakes, lifeDeadline, localInstant, mealNames, trackerFor, type LifeConfig, type LifeEntry } from '@/lib/stelli-life';
+import { activityLocalTime, dueIntakes, lifeDeadline, localInstant, mealNames, trackerFor, type LifeConfig, type LifeEntry } from '@/lib/stelli-life';
 
 type AmountRow = { label: string; amount: string | number };
 type Meal = { name: string; eaten?: boolean; healthy?: boolean | null };
-type Dose = { taken?: boolean; time?: string; notes?: string };
+type Dose = { taken?: boolean; time?: string; takenAt?: string; notes?: string };
 type Exercise = { name: string; load?: string | number; unit: string; sets?: string | number; reps?: string | number; done?: boolean };
 const pick = (value: unknown) => value === true ? 'yes' : value === false ? 'no' : '';
 const answer = (value: string) => value === 'yes' ? true : value === 'no' ? false : undefined;
@@ -26,18 +26,21 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
   const [done, setDone] = useState<boolean | undefined>(values.done as boolean | undefined);
   const [fullLog, setFullLog] = useState(values.fullLog === true);
   const [endedEarly, setEndedEarly] = useState(values.endedEarly === true);
-  const [start, setStart] = useState(String(values.start || ''));
-  const [end, setEnd] = useState(String(values.end || ''));
+  const [start, setStart] = useState(() => activityLocalTime(values.start, values.startAt, config.zone));
+  const [end, setEnd] = useState(() => activityLocalTime(values.end, values.endAt, config.zone));
   const [entries, setEntries] = useState<AmountRow[]>((values.entries as AmountRow[] | undefined) ?? []);
   const [meals, setMeals] = useState<Meal[]>(() => {
     const saved = values.meals as Meal[] | undefined;
     return [...mealNames.slice(0, 3).map((name) => saved?.find((meal) => meal.name === name) ?? { name }),
       ...(saved ?? []).filter((meal) => meal.name === 'Snack')];
   });
-  const [doses, setDoses] = useState<Record<string, Dose>>((values.doses as Record<string, Dose> | undefined) ?? {});
+  const [doses, setDoses] = useState<Record<string, Dose>>(() => Object.fromEntries(
+    Object.entries((values.doses as Record<string, Dose> | undefined) ?? {}).map(([key, dose]) =>
+      [key, { ...dose, time: activityLocalTime(dose.time, dose.takenAt, config.zone) }]),
+  ));
   const [exercises, setExercises] = useState<Exercise[]>((values.exercises as Exercise[] | undefined) ??
     config.exercises?.map(({ name, unit }) => ({ name, unit })) ?? []);
-  const [napInterval, setNapInterval] = useState(Boolean(values.start));
+  const [napInterval, setNapInterval] = useState(Boolean(start));
   const elapsedStart = localInstant(start, config.zone);
   const elapsedEnd = localInstant(end, config.zone);
   const elapsed = elapsedStart && elapsedEnd && elapsedEnd > elapsedStart
@@ -72,8 +75,8 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
       </header>
       <p>{config.success}</p>
       <p className="fine-print">
-        {config.cadence === 'daily' ? config.time && 'Planned ' + config.time + ' · ' : 'Due ' + lifeDeadline(config, day) + ' at ' + config.time + ' · '}
-        {config.startTime && 'Planned start ' + config.startTime + ' · '}{config.zone}
+        {config.cadence === 'daily' ? config.time && (tracker === 'sleep' ? 'Planned wake time ' : 'Planned time ') + config.time + ' · ' : 'Due ' + lifeDeadline(config, day) + ' at ' + config.time + ' · '}
+        {config.startTime && (tracker === 'sleep' ? 'Planned bedtime ' : 'Planned start ') + config.startTime + ' · '}{config.zone}
       </p>
       {guides.length > 0 && <div className="inline-actions" aria-label="StelliCoach guides">
         {guides.map((guide) => <a className="text-button" key={guide.id} href={guide.url} target="_blank" rel="noreferrer">{guide.title}</a>)}
@@ -83,7 +86,8 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
       <form onSubmit={submit}>
         <fieldset disabled={!editable || busy}>
           {needsActual && <label>Actual date and time ({config.zone})<input type="datetime-local" name="actualAt"
-            required={tracker !== 'goal' || config.rule !== 'done'} defaultValue={String(values.actualLocal || values.actualAt || '')} /></label>}
+            required={tracker !== 'goal' || config.rule !== 'done'}
+            defaultValue={activityLocalTime(values.actualLocal, values.actualAt, config.zone)} /></label>}
           {tracker === 'nap' && <label className="check-card"><input type="checkbox" checked={napInterval}
             onChange={(e) => setNapInterval(e.target.checked)} />Record start and end times</label>}
           {interval && <>
@@ -92,6 +96,7 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
               <label>{tracker === 'fast' ? 'Actual next intake' : 'Actual end'}<input type="datetime-local" required value={end} onChange={(e) => setEnd(e.target.value)} /></label>
             </div>
             {elapsed !== null && <p className="fine-print">Elapsed {elapsed} minutes</p>}
+            {elapsedEnd && elapsedEnd > now && <p className="fine-print">Save a draft now and finalize after the activity ends.</p>}
             {tracker === 'fast' && elapsedStart && !end && elapsedStart <= now &&
               <p className="fine-print">Running interval · {Math.floor((+now - +elapsedStart) / 60000)} minutes</p>}
             {tracker === 'fast' && <label className="check-card"><input type="checkbox" checked={endedEarly} onChange={(e) => setEndedEarly(e.target.checked)} />Ended early</label>}

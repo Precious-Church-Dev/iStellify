@@ -1,11 +1,11 @@
 import { activeCardGrants, consumeCardGrant } from './card-update-grants';
-import { activityRecordChangeOpen, activityRecordGrantOpen, cardChangeOpen } from './card-update-policy';
+import { cardChangeOpen } from './card-update-policy';
 import { query, transaction } from './db.mjs';
 import { addDays, localClock } from './cards';
 import { DAILY, validDay, weekStart } from './domain';
 import { audit, HttpError, token } from './security';
 import {
-  lifeConfig, lifeOpen, lifePeriod, lifeResult, lifeScheduled,
+  lifeConfig, lifeOpen, lifePeriod, lifeResult,
   nextMonth, positive, template, trackerFor, type LifeConfig, type LifeEntry,
 } from './stelli-life';
 import {
@@ -13,6 +13,7 @@ import {
 } from './stelli-rewards';
 import { configFor, lifeStreak, type ConfigVersion } from './stelli-streaks';
 import { lifeResetKey } from './stelli-life-rollout';
+import { entryVersion, lifeEntryAccess, normalizeIntakeEntry, occurrenceVersion } from './stelli-life-entry';
 
 export type ManagedCard = {
   id: string; life_type: string; start: string; ends: string | null; paused: boolean;
@@ -89,12 +90,16 @@ export async function lifeSnapshot(member: string, today: string, privateAllowed
       db.query("SELECT id,habit,period,status,version,data FROM logs WHERE member_id=$1 AND habit=ANY($2::text[]) AND data ? 'configDay' ORDER BY period DESC", [member, ids]),
       db.query('SELECT card_id,start_day::text AS start,end_day::text AS "end" FROM life_pauses WHERE card_id=ANY($1::text[])', [ids]),
     ]);
-    data.cards = cards.rows.map((card: ManagedCard) => ({
-      ...card,
-      versions: versions.rows.filter((item: any) => item.card_id === card.id),
-      logs: logs.rows.filter((item: any) => item.habit === card.id),
-      pauses: pauses.rows.filter((item: any) => item.card_id === card.id),
-    }));
+    data.cards = cards.rows.map((card: ManagedCard) => {
+      const history = versions.rows.filter((item: any) => item.card_id === card.id);
+      return {
+        ...card,
+        versions: history,
+        logs: logs.rows.filter((item: LifeEntry) => item.habit === card.id)
+          .map((entry: LifeEntry) => normalizeIntakeEntry(card.life_type, history, entry)),
+        pauses: pauses.rows.filter((item: any) => item.card_id === card.id),
+      };
+    });
   }
   data.hasHistory = Boolean((await db.query('SELECT 1 FROM commitments WHERE member_id=$1 LIMIT 1', [member])).rows.length);
   data.baselines = baselines;
@@ -181,7 +186,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       [ownId, subject.id],
     )).rows[0] : null;
     if (ownId && !card) deny('This commitment belongs to another member or is unavailable.', 404);
-    if (card?.archived) deny('This archived card is read-only.', 403);
+    if (card?.archived && b.action !== 'lifeLog') deny('This archived card is read-only.', 403);
     if (b.action === 'lifeDiscardDraft') {
       await db.query('DELETE FROM life_change_drafts WHERE member_id=$1 AND draft_id=$2', [subject.id, b.draftId]);
       return response('Draft discarded.');
@@ -268,31 +273,21 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       return response(b.resume === true ? 'Commitment resumed.' : 'Commitment paused.');
     }
     const day = String(b.day);
-    if (!validDay(day) || day > today) deny('Choose a valid occurrence date.');
-    const candidate = configFor(versions, day);
+    if (!validDay(day)) deny('Choose a valid occurrence date.');
+    const candidate = occurrenceVersion(versions, day)?.config;
     if (!candidate) deny('This commitment was not active then.');
     const period = lifePeriod(candidate.cadence, day);
     const log = (await db.query('SELECT * FROM logs WHERE member_id=$1 AND habit=$2 AND period=$3 FOR UPDATE',
       [subject.id, card.id, period])).rows[0];
-    const version = (log && versions.find((item) => item.revision === log.data.configRevision)) ??
-      versions.find((item) => item.day <= day);
+    const version = entryVersion(versions, day, log);
     if (!version) deny('This commitment was not active then.');
     const config = version.config;
-    const recordToday = localClock(now, config.zone).day;
-    const currentPeriod = period === lifePeriod(config.cadence, recordToday);
-    const unlocked = activityRecordGrantOpen(grants, 'life', day, recordToday, currentPeriod, now);
-    const canChangeRecord = activityRecordChangeOpen(grants, 'life', day, recordToday, currentPeriod, now, zone);
     const policy = await lifePolicy(db);
-    const grace = { dailyDays: policy?.dailyDays, periodMinutes: log ? policy?.periodMinutes : 0 };
-    const scheduled = lifeScheduled(config, day);
-    const optionalEntry = ['nap', 'intake'].includes(trackerFor(card.life_type));
     const pauses = await managedPauses(db, card.id);
     const request = typeof b.request === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(b.request) ? b.request : null;
     if (request && request === log?.data.request) return response('Activity already saved.', log.id);
-    if (day < card.start || (card.ends && day > card.ends && !log) ||
-        pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end)) ||
-        (!scheduled && !optionalEntry) ||
-        !(canChangeRecord || (log?.status !== 'confirmed' && lifeOpen(config, day, now, grace))))
+    const { editable, unlocked, scheduled } = lifeEntryAccess({ ...card, pauses }, day, config, log, grants, now, zone, policy);
+    if (!editable)
       deny('This occurrence is outside its logging window.', 403);
     if (log && Number(b.version) !== log.version) deny('This entry changed. Reopen it before saving.', 409);
     if (log && log.status !== 'draft' && b.draft) deny('A finalized entry can only be corrected.', 409);
@@ -300,6 +295,15 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
         JSON.stringify(b.values).length > 30000) deny('Enter a valid activity record.');
     const result = b.draft ? { values: b.values, achieved: false, summary: 'Draft', actualOn: day }
       : validated(() => lifeResult(card.life_type, config, day, b.values, now));
+    if (!b.draft && card.life_type === 'iSleep') {
+      const duplicateInterval = await db.query(
+        `SELECT period FROM logs WHERE member_id=$1 AND habit=$2 AND period<>$3 AND NOT removed AND status='confirmed'
+           AND data->'values'->>'startAt'=$4 AND data->'values'->>'endAt'=$5 LIMIT 1`,
+        [subject.id, card.id, period, result.values.startAt, result.values.endAt],
+      );
+      if (duplicateInterval.rows.length)
+        deny('This sleep interval is already recorded on ' + duplicateInterval.rows[0].period + '. Open that entry to correct it.', 409);
+    }
     const data = { ...result, configDay: version.day, configRevision: version.revision, request };
     const id = log?.id ?? token();
     if (log) {

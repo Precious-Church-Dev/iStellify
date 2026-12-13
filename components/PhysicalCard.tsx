@@ -1,6 +1,6 @@
 'use client';
 
-import { cardChangeOpen, cardEntryChangeOpen, cardLogOpen, type CardUpdateGrant } from '@/lib/card-update-policy';
+import { cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence, type CardUpdateGrant } from '@/lib/card-update-policy';
 import { useState } from 'react';
 import { X } from 'lucide-react';
 
@@ -15,7 +15,7 @@ export default function PhysicalCard({
   act,
   onClose,
 }: {
-  commitment: { id: string; habit: string; water_target_ml: number };
+  commitment: { id: string; habit: string; water_target_ml: number; start_date: string; frequency: string; schedule?: { slots?: number[] } };
   existing?: { version: number; status: string; data: { intakeMl?: number; foodQuality?: string } };
   day: string;
   zone: string;
@@ -27,8 +27,10 @@ export default function PhysicalCard({
 }) {
   const drink = commitment.habit === 'iDrink';
   const canChange = cardChangeOpen(grants, 'life', now, zone);
-  const open = cardLogOpen(grants, 'life', commitment.id, day, now, zone,
-    Boolean(existing && existing.status !== 'draft'), 'daily');
+  const open = (commitmentOccurrence(commitment, day) ||
+    cardEntryGrantOpen(grants, 'life', commitment.id, day, now, zone, commitment.frequency)) &&
+    cardLogOpen(grants, 'life', commitment.id, day, now, zone,
+      Boolean(existing && existing.status !== 'draft'), commitment.frequency);
   const intake = existing?.data.intakeMl ?? 0;
   const [goal, setGoal] = useState(String(commitment.water_target_ml));
   const [quality, setQuality] = useState(existing?.data.foodQuality ?? '');

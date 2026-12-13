@@ -1,6 +1,7 @@
 import { scheduled } from './cards.ts';
 import { legacyLifeLabel, lifePeriod, lifeScheduled, type Cadence, type LifeConfig } from './stelli-life.ts';
 import { configFor } from './stelli-streaks.ts';
+import { occurrenceVersion } from './stelli-life-entry.ts';
 import type { ManagedCard } from './stelli-life-service.ts';
 
 type LegacyCard = { id: string; habit: string; frequency: Cadence; start_date: string; schedule?: { slots?: number[] } };
@@ -17,9 +18,9 @@ export function lifeSummary(
     .filter((card) => !card.archived && (!card.ends || card.ends >= today))
     .flatMap((card) => {
       const config = configFor(card.versions, day);
-      const effective = config ?? card.versions[card.versions.length - 1]?.config;
+      const effective = config ?? occurrenceVersion(card.versions, day)?.config;
       if (!effective) return [];
-      const entry = config && card.logs.find((log) => log.period === lifePeriod(config.cadence, day));
+      const entry = card.logs.find((log) => log.period === lifePeriod(effective.cadence, day));
       const submitted = Boolean(entry && entry.status !== 'draft');
       const completed = submitted && entry?.data.achieved === true;
       const paused = card.pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end));

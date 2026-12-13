@@ -718,9 +718,10 @@ export default function Workspace() {
               onBack={() => openModule(checkModule(checkSection))} admin={u.roles.includes('admin')} />
           )}
           {['light', 'life'].includes(view) && <StreakCelebration state={s} act={act} />}
-          {activityUnlock?.history_from && activityUnlock.history_through && (
-            <p className="panel" role="status">An administrator reopened activity records from {activityUnlock.history_from}
-              {' through '}{activityUnlock.history_through}. Select the date you want to update.</p>
+          {activityUnlock && (
+            <p className="panel" role="status">{activityUnlock.history_from && activityUnlock.history_through
+              ? 'An administrator reopened activity records from ' + activityUnlock.history_from + ' through ' + activityUnlock.history_through + '.'
+              : 'An administrator unlocked activity records through today.'} Select the date you want to update.</p>
           )}
           {view === 'light' && (
             <>
