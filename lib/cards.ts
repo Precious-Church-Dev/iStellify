@@ -82,7 +82,7 @@ type LightSchedule = {
   member: { start: number; end: number; day: 'daily' | 'saturday' | 'sunday' | 'month' };
   review?: Partial<Record<ReviewStage, ReviewWindow>>;
 };
-const afternoonReview = { start: 840, end: 960, lock: 1080 };
+const sundayToMondayReview = { start: 840, end: 1440 + 1200, lock: 1440 + 1200 };
 const daily = { start: 0, end: 1440, day: 'daily' } as const;
 const weekend = { start: 0, end: 480, day: 'saturday' } as const;
 export const LIGHT_SCHEDULE: Readonly<Partial<Record<string, LightSchedule>>> = {
@@ -94,12 +94,12 @@ export const LIGHT_SCHEDULE: Readonly<Partial<Record<string, LightSchedule>>> = 
   },
   iTithes: {
     member: weekend,
-    review: { groupAuditor: afternoonReview, churchAuditor: { start: 1080 } },
+    review: { groupAuditor: { start: 840, end: 1080, lock: 1080 }, churchAuditor: { start: 1080 } },
   },
-  iPraise: { member: { start: 510, end: 840, day: 'sunday' }, review: { leader: afternoonReview } },
-  iCare: { member: { start: 630, end: 840, day: 'sunday' }, review: { leader: afternoonReview } },
-  iNote: { member: { start: 570, end: 1020, day: 'sunday' }, review: { leader: afternoonReview } },
-  iSpeak: { member: { start: 630, end: 1020, day: 'sunday' }, review: { leader: afternoonReview } },
+  iPraise: { member: { start: 510, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iCare: { member: { start: 630, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iNote: { member: { start: 540, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iSpeak: { member: { start: 630, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
   iShare: {
     member: { start: 0, end: 480, day: 'month' },
     review: { leader: { start: 480, end: 720, lock: 720 } },
@@ -165,10 +165,14 @@ export function reviewPhase(
   if (!window) return 'unavailable';
   const c = localClock(now, zone);
   const day = habit === 'iShare' ? lastSunday(period) : period;
-  if (c.day < day || (c.day === day && c.minutes < window.start)) return 'upcoming';
+  const reached = (minutes: number) => {
+    const boundaryDay = addDays(day, Math.floor(minutes / 1440));
+    return c.day > boundaryDay || (c.day === boundaryDay && c.minutes >= minutes % 1440);
+  };
+  if (!reached(window.start)) return 'upcoming';
   if (window.lock === undefined) return 'open';
-  if (c.day > day || c.minutes >= window.lock) return 'locked';
-  return window.end !== undefined && c.minutes >= window.end ? 'corrections' : 'open';
+  if (reached(window.lock)) return 'locked';
+  return window.end !== undefined && reached(window.end) ? 'corrections' : 'open';
 }
 export function reviewOpen(habit: string, period: string, now = new Date(), zone = 'Asia/Manila') {
   return reviewPhase(habit, period, 'leader', now, zone) === 'open';
@@ -200,8 +204,6 @@ export function canDecideReview(
     !(servantReview && log.status === 'flagged')
   ) return false;
   const phase = reviewPhase(log.habit, log.period, stage, now, log.timezone || 'Asia/Manila');
-  if (log.habit === 'iTithes' && log.care_tithe_group_id && stage === 'groupAuditor')
-    return phase !== 'unavailable' && phase !== 'upcoming';
   const hasGrace = Date.parse(log.grace_expires_at || '') > now.getTime();
   return (
     phase === 'open' ||
@@ -231,10 +233,13 @@ export function reviewScheduleDescription(habit: string, stage: ReviewStage) {
   const schedule = LIGHT_SCHEDULE[habit]?.review?.[stage];
   if (!schedule) return;
   const day = habit === 'iShare' ? 'Last Sunday' : 'Sunday';
-  const start = day + ' ' + timeLabel(schedule.start);
+  const boundary = (minutes: number, separator = ' ') =>
+    (minutes >= 1440 ? 'Monday' : day) + separator + timeLabel(minutes % 1440);
+  const start = boundary(schedule.start);
   return {
-    window: schedule.end === undefined ? 'From ' + start : start + '–' + timeLabel(schedule.end),
-    lock: schedule.lock === undefined ? 'No scheduled lock' : day + ' at ' + timeLabel(schedule.lock),
+    window: schedule.end === undefined ? 'From ' + start :
+      start + '–' + (schedule.end >= 1440 ? boundary(schedule.end) : timeLabel(schedule.end)),
+    lock: schedule.lock === undefined ? 'No scheduled lock' : boundary(schedule.lock, ' at '),
   };
 }
 export function fragments(habit: string, data: Record<string, any>) {

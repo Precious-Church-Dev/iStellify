@@ -1,5 +1,5 @@
 import { query, transaction } from '@/lib/db.mjs';
-import { addDays } from '@/lib/cards';
+import { addDays, reviewPhase } from '@/lib/cards';
 import { cents, churchDate, reviewStages, validDay, weekStart } from '@/lib/domain';
 import { driveConfigured, driveToken } from '@/lib/drive-storage';
 import { beginDriveUpload, driveUploadProgress } from '@/lib/resumable-drive';
@@ -140,6 +140,7 @@ export async function GET(request: Request) {
     });
     return Response.json({
       church: ctx.church, churchWrite: ctx.churchWrite, admin: ctx.admin, period, reports,
+      churchReviewOpen: reviewPhase('iTithes', period, 'churchAuditor') === 'open',
       unassigned: logs.filter((row) => !row.care_tithe_group_id).map(({ id, name, pcm, data }) =>
         ({ id, name, pcm, amount: data.amounts?.net ?? 0 })),
       expenses: expenses?.rows ?? [], receiptFolderReady: driveConfigured() && Boolean(folder?.rows[0]?.value?.folderId),
@@ -282,7 +283,9 @@ export async function POST(request: Request) {
           [group, period, JSON.stringify(saved), ctx.user.id, feedback],
         );
       } else if (body.action === 'reviewChurch') {
-        if (!ctx.church) throw new HttpError(403, 'Church auditor access required.');
+        if (!ctx.churchWrite) throw new HttpError(403, 'Church auditor access required.');
+        if (reviewPhase('iTithes', period, 'churchAuditor') !== 'open')
+          throw new HttpError(403, 'Church auditor review opens Sunday at 6:00 PM Manila time.');
         if (!prior || prior.status !== 'submitted' || prior.snapshot.signature !== report.signature ||
           prior.group_reviewer === ctx.user.id)
           throw new HttpError(409, 'A different auditor must review a current submitted summary.');

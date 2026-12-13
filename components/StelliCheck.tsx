@@ -1,15 +1,14 @@
 'use client';
 
-import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { addDays } from '@/lib/cards';
-import { churchDate, weekStart } from '@/lib/domain';
+import { addDays, LIGHT_SCHEDULE, REVIEW_STAGE_LABELS, lightScheduleDescription, reviewScheduleDescription } from '@/lib/cards';
+import { churchDate, weekStart, type ReviewStage } from '@/lib/domain';
 import { CHECK_LABELS, type CheckGroup, type CheckSection } from '@/lib/stelli-check';
 import AttachmentList from './AttachmentList';
 
 type Activity = {
   id: string; pcm: string; name: string; habit: string; familyId: string; family: string;
-  submitted: number; progress: number; target: number; canVerify: boolean; attachments: string[];
+  submitted: number; progress: number; target: number; canVerify: boolean; reviewWindowClosed: boolean; attachments: string[];
   rejected: boolean; screenshots: string[]; rating?: number; comment?: string; attendance?: string; support?: string;
   notes: { label: string; text: string }[]; answers: string[]; evidenceVersion: number | null;
 };
@@ -145,6 +144,7 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
 
   function cardActions(row: Activity, key: string) {
     return <>
+      {row.reviewWindowClosed && <span>Review window closed</span>}
       {row.rejected && <span>{row.habit === 'iPraise' ? 'UnSeen' : 'Not-Verified'}</span>}
       {row.canVerify && <button type="button" className="button secondary" disabled={Boolean(busy)}
         aria-label={'Verify ' + row.habit + ' for ' + row.name}
@@ -209,11 +209,24 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
       <h2>{CHECK_LABELS[section]}</h2>
       {section === 'care' && <details className="stelli-reference schedule">
         <summary>StelliLight schedule</summary>
-        <p>See the submission and review windows for each StelliCard.</p>
-        <a href="/assets/StelliSched.jpeg" target="_blank" rel="noreferrer">
-          <Image src="/assets/StelliSched.jpeg" width={896} height={1200}
-            alt="StelliLight schedule with member submission, locking and reviewer windows for nine cards." />
-        </a>
+        <p>Times follow each member’s time zone.</p>
+        <div className="table-wrap"><table>
+          <thead><tr><th scope="col">StelliCard</th><th scope="col">Member iAct</th><th scope="col">StelliCheck</th></tr></thead>
+          <tbody>{Object.keys(LIGHT_SCHEDULE).map((habit) => {
+            const member = lightScheduleDescription(habit)!;
+            const stages = Object.keys(LIGHT_SCHEDULE[habit]?.review ?? {}) as ReviewStage[];
+            return <tr key={habit}>
+              <th scope="row">{habit}</th>
+              <td>{member.window}<small>Lock {member.lock}</small></td>
+              <td>{stages.length ? stages.map((stage) => {
+                const review = reviewScheduleDescription(habit, stage)!;
+                return <div key={stage}><strong>{REVIEW_STAGE_LABELS[stage]}</strong> · {review.window}
+                  <small>{review.lock === 'No scheduled lock' ? review.lock : 'Lock ' + review.lock}</small>
+                </div>;
+              }) : '—'}</td>
+            </tr>;
+          })}</tbody>
+        </table></div>
       </details>}
       {sections.length > 1 && <nav className="module-tabs" aria-label="StelliCheck sections">
         {sections.map((item) => <button type="button" key={item} className={item === section ? 'active' : ''}
@@ -296,7 +309,7 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
                   </span>
                 </header>
                 {cardEvidence(row)}
-                {(row.canVerify || row.rejected) && <div className="care-review-actions">{cardActions(row, key)}</div>}
+                {(row.canVerify || row.rejected || row.reviewWindowClosed) && <div className="care-review-actions">{cardActions(row, key)}</div>}
               </article>;
             })}
           </div>

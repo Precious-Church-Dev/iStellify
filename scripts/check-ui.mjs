@@ -117,7 +117,7 @@ try {
   await memberSummary.click();
   assert.equal(await praiseReview.isVisible(), false);
   await servantPage.getByText('StelliLight schedule', { exact: true }).click();
-  assert.equal(await servantPage.getByRole('img', { name: /StelliLight schedule/ }).isVisible(), true);
+  await servantPage.getByRole('rowheader', { name: 'iTithes', exact: true }).waitFor();
   await servantPage.close();
   assert.deepEqual(errors, []);
   console.log(

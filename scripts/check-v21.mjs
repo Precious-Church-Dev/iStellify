@@ -399,13 +399,13 @@ assert.equal((await call(scopedMember, { ...editedPrayer, version: reopenedPraye
 
 const care = await check(secondServant, 'care', null, scopedWeek);
 assert.deepEqual(care.groups.map((item) => item.group_id), ['demo-care']);
-assert.ok(care.rows.some((row) => row.id === alexId && row.habit === 'iCare' && row.canVerify));
+assert.ok(care.rows.some((row) => row.id === alexId && row.habit === 'iCare' && row.submitted && row.reviewWindowClosed));
 assert.ok(!care.rows.some((row) => row.id === 'demo-PCM0008'));
 await check(secondServant, 'care', 'demo-care2', scopedWeek, null, 403);
 await check(secondServant, 'care', 'demo-care', scopedWeek, { member: 'demo-PCM0008', habit: 'iCare' }, 403);
-await check(secondServant, 'care', 'demo-care', scopedWeek, { member: alexId, habit: 'iCare' });
+await check(secondServant, 'care', 'demo-care', scopedWeek, { member: alexId, habit: 'iCare' }, 403);
 const careAfter = await check(secondServant, 'care', 'demo-care', scopedWeek);
-assert.equal(careAfter.rows.find((row) => row.id === alexId && row.habit === 'iCare').progress, 1);
+assert.equal(careAfter.rows.find((row) => row.id === alexId && row.habit === 'iCare').progress, 0);
 
 const captainView = await check(servant, 'share', 'demo-share', today.slice(0, 7));
 assert.ok(captainView.rows.some((row) => row.id === alexId));

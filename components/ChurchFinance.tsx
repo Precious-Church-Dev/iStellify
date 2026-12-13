@@ -18,7 +18,7 @@ type Report = {
   count: number; groupVerified: number; amounts: Record<string, number>; entries: Entry[]; bob: Bob[];
 };
 type Snapshot = {
-  period: string; admin: boolean; church: boolean; churchWrite: boolean; receiptFolderReady: boolean; reports: Report[];
+  period: string; admin: boolean; church: boolean; churchWrite: boolean; churchReviewOpen: boolean; receiptFolderReady: boolean; reports: Report[];
   unassigned: { id: string; name: string; pcm: string; amount: number }[];
   expenses: { id: string; expense_date: string; description: string; amount_cents: string;
     receipt_name: string; receipt_drive_id: string }[];
@@ -180,13 +180,15 @@ export default function ChurchFinance({ day, groupAudit, churchAudit, revision, 
             <button className="button primary" disabled={busy || active.groupVerified !== active.count ||
               active.entries.some((row) => row.church_decision === 'flagged')}>Submit to Church-Level Auditor</button>
           </form>}
-        {tab === 'church' && snapshot.churchWrite && active.differentChurchReviewer && active.status === 'submitted' &&
+        {tab === 'church' && snapshot.churchWrite && snapshot.churchReviewOpen && active.differentChurchReviewer && active.status === 'submitted' &&
           <form key={'church:' + active.id} onSubmit={(event) => submit(event, 'reviewChurch', { group: active.id, signature: active.signature })}>
             <label>Decision <select name="decision"><option value="verified">Verify summary</option>
               <option value="correction">Return to group for correction</option></select></label>
             <label>Feedback <textarea name="note" maxLength={2000} placeholder="Required when returning for correction" /></label>
             <button className="button primary" disabled={busy}>Save church audit</button>
           </form>}
+        {tab === 'church' && snapshot.churchWrite && active.status === 'submitted' && !snapshot.churchReviewOpen &&
+          <p>Church auditor review opens Sunday at 6:00 PM Manila time.</p>}
         {tab === 'church' && snapshot.churchWrite && active.status === 'submitted' && !active.differentChurchReviewer &&
           <p>A different church auditor must review this summary.</p>}
       </section> : tab === 'group' && <p>No care groups have been assigned to you for audit.</p>}
