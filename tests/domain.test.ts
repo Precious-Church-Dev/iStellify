@@ -10,6 +10,8 @@ import {
   canReview,
   reviewStages,
   canFinance,
+  canAuditCareTithes,
+  isChurchTithesAuditor,
   validDay,
   type Person,
   type Membership,
@@ -102,4 +104,24 @@ test('group auditors can verify their own giving only for an assigned group', ()
   assert.deepEqual(reviewStages(member, [...scope, ...careAssignments], { ...giving, care_tithe_group_id: 'other' }), []);
   assert.deepEqual(reviewStages(member, scope, giving), ['groupAuditor']);
   assert.deepEqual(reviewStages({ ...member, roles: ['auditor'] }, scope, giving), []);
+});
+
+test('explicit finance scopes map to Care Groups and override older finance roles', () => {
+  const user = { ...member, roles: ['auditor'] };
+  const f = (code: string, explicit: boolean): Membership => ({
+    group_id: code, code: 'finance:' + code, kind: 'finance', name: code,
+    roles: explicit ? ['auditor', 'groupAuditor'] : ['auditor'],
+  });
+  const assigned = [f('FCG002', true), f('FCG006', true), f('FCG004', false)];
+  assert.equal(isChurchTithesAuditor(user, assigned), false);
+  assert.equal(isChurchTithesAuditor(user, [f('FCG004', false)]), true);
+  for (const code of ['FCG002', 'FCG006']) {
+    const giving = { member_id: user.id, habit: 'iTithes', group_ids: [code], care_tithe_group_id: 'care-' + code,
+      care_tithe_group_code: 'care:' + code };
+    assert.deepEqual(reviewStages(user, assigned, giving), ['groupAuditor']);
+    assert.ok(canFinance(user, assigned, { ...giving, member_id: 'other' }));
+  }
+  assert.equal(canAuditCareTithes(user, assigned, 'care-4', 'care:FCG004'), false);
+  assert.equal(canFinance(user, assigned, { member_id: 'other', group_ids: ['FCG004'],
+    care_tithe_group_id: 'care-4', care_tithe_group_code: 'care:FCG004' }), false);
 });
