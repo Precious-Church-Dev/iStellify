@@ -1953,6 +1953,7 @@ function EntryDetails({ log }: { log: any }) {
   const d = log.data;
   if (log.habit === 'iTithes') {
     const amounts = d.amounts ?? {};
+    const evidence = cardAttachmentIds(d);
     return <>
       <dl className="amount-breakdown">
         <div><dt>Gift</dt><dd>{money(amounts.gift ?? 0)}</dd></div>
@@ -1962,7 +1963,11 @@ function EntryDetails({ log }: { log: any }) {
         {d.bobReason && <div><dt>Breaking of Bread reason</dt><dd>{d.bobReason}</dd></div>}
         <div><dt>Total</dt><dd><strong>{money(amounts.net ?? 0)}</strong></dd></div>
       </dl>
-      <AttachmentList ids={cardAttachmentIds(d)} />
+      <section aria-label="Supporting evidence">
+        <h3>Supporting evidence</h3>
+        {evidence.length ? <AttachmentList ids={evidence} previewByDefault /> :
+          <p className="muted">No attachment was submitted with this declaration.</p>}
+      </section>
     </>;
   }
   return (
