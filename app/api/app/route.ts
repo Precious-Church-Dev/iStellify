@@ -130,6 +130,7 @@ export async function GET(req: Request) {
     );
     const all = await run(
       `SELECT l.*,m.name,m.nickname,m.pcm,m.timezone,
+        (SELECT code FROM groups WHERE id=l.care_tithe_group_id) AS care_tithe_group_code,
         ${servantReviewTarget} AS servant_review_target,
         (SELECT max(expires_at) FROM unlock_requests r WHERE r.member_id=l.member_id AND r.habit=l.habit AND r.period=l.period AND r.status='used' AND r.expires_at>now()) AS grace_expires_at,
         (SELECT a.drive_web_view_link FROM attachments a WHERE a.id=l.data->>'attachmentId' AND a.owner_id=l.member_id) AS attachment_drive_url,
@@ -866,7 +867,9 @@ export async function POST(req: Request) {
         fail('A flag needs a reason.');
       await transaction(async (db: any) => {
         const r = await db.query(
-          `SELECT l.*, ${servantReviewTarget} AS servant_review_target FROM logs l WHERE l.id=$1 AND NOT l.removed FOR UPDATE OF l`,
+          `SELECT l.*, ${servantReviewTarget} AS servant_review_target,
+            (SELECT code FROM groups WHERE id=l.care_tithe_group_id) AS care_tithe_group_code
+            FROM logs l WHERE l.id=$1 AND NOT l.removed FOR UPDATE OF l`,
           [b.id],
         );
         const log = r.rows[0];
@@ -1275,6 +1278,36 @@ export async function POST(req: Request) {
       ]);
       await audit(u.id, 'group.create', id);
       return Response.json({ ok: true, message: 'Group created.' });
+    }
+    if (b.action === 'assignTithesScope') {
+      if (!isAdmin(u)) fail('Administrator permission required.', 403);
+      if (b.id === u.id) fail('Use a second administrator to change your own access.');
+      const church = b.scope === 'church';
+      if ((!church && b.scope !== 'group') || typeof b.id !== 'string' || !Array.isArray(b.groups) ||
+          b.groups.some((id: unknown) => typeof id !== 'string') || (!church && b.groups.length === 0))
+        fail('Choose a member and an audit scope.');
+      const groups = church ? [] : [...new Set(b.groups as string[])];
+      await transaction(async (db: { query: typeof query }) => {
+        const member = await db.query('SELECT id FROM members WHERE id=$1 AND active FOR UPDATE', [b.id]);
+        if (!member.rows.length) fail('Choose an active member.');
+        const valid = await db.query(
+          "SELECT f.id FROM groups f WHERE f.id=ANY($1::text[]) AND f.kind='finance' AND EXISTS(" +
+          "SELECT 1 FROM groups c WHERE c.kind='care' AND upper(regexp_replace(c.code,'^care:','','i'))=upper(regexp_replace(f.code,'^finance:','','i')))",
+          [groups],
+        );
+        if (valid.rows.length !== groups.length) fail('Each finance group must have a matching Care Group.');
+        await db.query("UPDATE memberships SET roles=array_remove(roles,'groupAuditor') WHERE member_id=$1 AND 'groupAuditor'=ANY(roles)", [b.id]);
+        if (church) {
+          await db.query("UPDATE members SET roles=array_append(roles,'auditor') WHERE id=$1 AND NOT 'auditor'=ANY(roles)", [b.id]);
+        } else {
+          await db.query("INSERT INTO memberships(member_id,group_id,roles) " +
+            "SELECT $1,id,ARRAY['auditor','groupAuditor'] FROM unnest($2::text[]) AS target(id) " +
+            "ON CONFLICT(member_id,group_id) DO UPDATE SET roles=ARRAY(SELECT DISTINCT unnest(memberships.roles || excluded.roles))",
+            [b.id, groups]);
+        }
+        await audit(u.id, 'finance.auditScope.assign', b.id, { groups, church }, db);
+      });
+      return Response.json({ ok: true, message: 'StelliTithes access saved.' });
     }
     if (b.action === 'membership') {
       const role = String(b.role || 'member');

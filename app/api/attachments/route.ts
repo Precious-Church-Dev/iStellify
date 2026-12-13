@@ -163,7 +163,8 @@ export async function GET(req: Request) {
     const metadata = params.get('metadata') === 'true';
     const r = await query(
       `SELECT a.id,a.owner_id,a.log_id,a.name,a.mime,a.drive_file_id${metadata ? '' : ',a.body'},
-        l.member_id,l.habit,l.group_ids,l.care_tithe_group_id,l.data,l.status,l.removed
+        l.member_id,l.habit,l.group_ids,l.care_tithe_group_id,l.data,l.status,l.removed,
+        (SELECT code FROM groups WHERE id=l.care_tithe_group_id) AS care_tithe_group_code
         FROM attachments a LEFT JOIN logs l ON l.id=a.log_id WHERE a.id=$1`,
       [id],
     );

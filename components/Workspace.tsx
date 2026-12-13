@@ -58,7 +58,7 @@ import {
   LockKeyhole,
   Moon,
 } from 'lucide-react';
-import { DAILY, WEEKLY, MONTHLY, periodFor, weekStart } from '@/lib/domain';
+import { DAILY, WEEKLY, MONTHLY, hasGroupTithesAudit, isChurchTithesAuditor, periodFor, weekStart } from '@/lib/domain';
 import HabitForm from './HabitForm';
 import Mascot from './Mascot';
 import Brand from './Brand';
@@ -373,6 +373,9 @@ export default function Workspace() {
   const moduleId = activeModule || landingModule(u.tag);
   const activityUnlock = view === 'light' || view === 'life' ? activeCardGrant(s.cardGrants, view, now) : undefined;
   const allowedChecks = checkSections(u, s.roleScope);
+  const groupTithesAudit = accountRoles.includes('admin') || hasGroupTithesAudit({ roles: accountRoles }, s.roleScope || s.scope);
+  const churchTithesAudit = accountRoles.some((role) => ['admin', 'pastor'].includes(role)) ||
+    isChurchTithesAuditor({ roles: accountRoles }, s.roleScope || s.scope);
   const moduleInfo = MODULES.find((m) => m.id === moduleId)!;
   const reviewStage = (reviewing?.review_stages as ReviewStage[] | undefined)?.find(
     (stage) =>
@@ -881,12 +884,10 @@ export default function Workspace() {
               </section>
               {allowedChecks.includes('tithes') && <button type="button" className="button secondary"
                 onClick={() => openCheck('tithes')}>Finance group verification</button>}
-              {(accountRoles.some((role) => ['admin', 'auditor', 'pastor'].includes(role)) ||
-                (s.roleScope || s.scope).some((group: any) => group.kind === 'care' && group.roles.includes('auditor'))) && (
+              {(groupTithesAudit || churchTithesAudit) && (
                 <ChurchFinance day={activeDate} revision={financeRevision}
-                  groupAudit={accountRoles.includes('admin') || (s.roleScope || s.scope).some((group: any) =>
-                    group.kind === 'care' && group.roles.includes('auditor'))}
-                  churchAudit={accountRoles.some((role) => ['admin', 'auditor', 'pastor'].includes(role))}
+                  groupAudit={groupTithesAudit}
+                  churchAudit={churchTithesAudit}
                   onReview={setReviewing} />
               )}
               {(s.finance.length > 0 ||
@@ -1398,6 +1399,35 @@ export default function Workspace() {
                           ))}
                         </select>
                       </label>
+                    </SimpleForm>
+                  </section>
+                  <section className="panel spaced">
+                    <h2>StelliTithes audit access</h2>
+                    <SimpleForm
+                      onSubmit={(values) => act({ action: 'assignTithesScope', id: values.id, scope: values.scope,
+                        groups: Object.keys(values).filter((key) => key.startsWith('financeGroup:')).map((key) => key.slice(13)),
+                      })}
+                    >
+                      <label>Audit member
+                        <select name="id" required defaultValue="">
+                          <option value="">Choose a member</option>
+                          {s.admin.members.filter((member: {active: boolean}) => member.active).map((member: any) =>
+                            <option key={member.id} value={member.id}>{member.pcm} · {member.name}</option>)}
+                        </select>
+                      </label>
+                      <label>Audit scope
+                        <select name="scope">
+                          <option value="group">Selected Care Groups</option>
+                          <option value="church">All Care Groups (Church Auditor)</option>
+                        </select>
+                      </label>
+                      <fieldset>
+                        <legend>Finance groups for the selected Care Groups</legend>
+                        {s.admin.groups.filter((group: {kind:string}) => group.kind === 'finance').map((group: any) =>
+                          <label key={group.id} className="check-card">
+                            <input type="checkbox" name={'financeGroup:' + group.id} /> {group.name}
+                          </label>)}
+                      </fieldset>
                     </SimpleForm>
                   </section>
                   <section className="panel spaced">

@@ -1,4 +1,4 @@
-import type { Membership, Person } from './domain.ts';
+import { hasExplicitTithesScope, isChurchTithesAuditor, type Membership, type Person } from './domain.ts';
 
 export const CHECK_ACTIVITIES = {
   care: ['iSpeak', 'iNote', 'iPraise', 'iRate', 'iCare'],
@@ -24,7 +24,6 @@ export type CheckGroup = Pick<Membership, 'group_id' | 'kind' | 'code' | 'name'>
 export function checkOversight(user: Person) {
   return user.roles.some((role) => role === 'admin' || role === 'pastor');
 }
-export const churchAudit = (user: Person) => user.roles.includes('auditor');
 export const groupAuditor = (group: Membership) => group.kind === 'finance' && group.roles.includes('auditor');
 const servesGroup = (group: Membership) => group.kind === 'care' && group.roles.includes('servant');
 const captainsGroup = (group: Membership) => group.kind === 'share' && group.roles.includes('captain');
@@ -32,7 +31,9 @@ const leadsFamily = (group: Membership) => group.kind === 'family' && group.role
 const assignedVerifier = (group: Membership) => servesGroup(group) || captainsGroup(group) || group.roles.includes('auditor');
 
 export function assignedCheckGroups(scope: Membership[], section: CheckSection) {
-  return scope.filter((group) => section === 'tithes' ? groupAuditor(group) :
+  const explicitTithesScope = hasExplicitTithesScope(scope);
+  return scope.filter((group) => section === 'tithes' ? groupAuditor(group) &&
+    (!explicitTithesScope || group.roles.includes('groupAuditor')) :
     section === 'care' ? servesGroup(group) :
       assignedVerifier(group) || (section === 'family' && leadsFamily(group)));
 }
@@ -48,8 +49,8 @@ export function inActivityGroup(group: CheckGroup, section: ActivitySection, rec
 }
 
 export function tithesStage(user: Person, scope: Membership[], group: string): 'group' | 'church' | null {
-  if (!scope.some((item) => groupAuditor(item) && item.group_id === group)) return null;
-  return churchAudit(user) ? 'church' : 'group';
+  if (!assignedCheckGroups(scope, 'tithes').some((item) => item.group_id === group)) return null;
+  return isChurchTithesAuditor(user, scope) ? 'church' : 'group';
 }
 
 export function activityCheckAccess(

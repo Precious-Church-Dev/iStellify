@@ -70,10 +70,41 @@ export function tithe(data: Record<string, unknown>) {
   return { gift, offering, tithes, bob, net };
 }
 export type ReviewStage = 'leader' | 'groupAuditor' | 'churchAuditor';
+
+function financeCareCode(code: string) {
+  return /^(?:(?:care|finance):)?(FCG\d+|HISKIDS)$/i.exec(code.trim())?.[1].toUpperCase();
+}
+
+export function hasExplicitTithesScope(scope: Membership[]) {
+  return scope.some((group) => group.kind === 'finance' && group.roles.includes('groupAuditor'));
+}
+
+export function isChurchTithesAuditor(user: Pick<Person, 'roles'>, scope: Membership[]) {
+  return user.roles.includes('auditor') && !hasExplicitTithesScope(scope);
+}
+
+function isLegacyGroupAuditor(user: Pick<Person, 'roles'>, group: Membership) {
+  return group.kind === 'finance' && (group.roles.includes('groupAuditor') ||
+    (group.roles.includes('auditor') && !user.roles.includes('auditor')));
+}
+
+export function hasGroupTithesAudit(user: Pick<Person, 'roles'>, scope: Membership[]) {
+  return scope.some((group) => (group.kind === 'care' && group.roles.includes('auditor')) ||
+    (isLegacyGroupAuditor(user, group) && Boolean(financeCareCode(group.code))));
+}
+
+export function canAuditCareTithes(user: Pick<Person, 'roles'>, scope: Membership[], groupId?: string | null, code?: string | null) {
+  if (!groupId) return false;
+  const careCode = code ? financeCareCode(code) : undefined;
+  if (hasExplicitTithesScope(scope)) return Boolean(careCode && scope.some((group) =>
+    group.kind === 'finance' && group.roles.includes('groupAuditor') && financeCareCode(group.code) === careCode));
+  return scope.some((group) => (group.kind === 'care' && group.group_id === groupId && group.roles.includes('auditor')) ||
+    (careCode && isLegacyGroupAuditor(user, group) && financeCareCode(group.code) === careCode));
+}
 export function reviewStages(
   user: Person,
   scope: Membership[],
-  log: { member_id: string; habit: string; group_ids: string[]; care_tithe_group_id?: string | null },
+  log: { member_id: string; habit: string; group_ids: string[]; care_tithe_group_id?: string | null; care_tithe_group_code?: string | null },
 ): ReviewStage[] {
   if (!WEEKLY.concat(MONTHLY).includes(log.habit)) return [];
   const own = user.id === log.member_id;
@@ -82,13 +113,13 @@ export function reviewStages(
   if (log.habit === 'iTithes') {
     const stages: ReviewStage[] = [];
     const assignedFinance = assigned.some((s) => s.kind === 'finance' && s.roles.includes('auditor'));
-    const assignedCare = scope.some((s) => s.kind === 'care' &&
-      s.group_id === log.care_tithe_group_id && s.roles.includes('auditor'));
-    if (own) return assignedCare || (!log.care_tithe_group_id && assignedFinance && !user.roles.includes('auditor'))
-      ? ['groupAuditor'] : [];
-    if (admin || assignedCare || (assignedFinance && !user.roles.includes('auditor')))
+    const assignedCare = canAuditCareTithes(user, scope, log.care_tithe_group_id, log.care_tithe_group_code);
+    const legacyGroup = !log.care_tithe_group_id && assigned.some((group) => hasExplicitTithesScope(scope)
+      ? group.kind === 'finance' && group.roles.includes('groupAuditor') : isLegacyGroupAuditor(user, group));
+    if (own) return assignedCare || legacyGroup ? ['groupAuditor'] : [];
+    if (admin || assignedCare || legacyGroup)
       stages.push('groupAuditor');
-    if (admin || ((assignedFinance || log.care_tithe_group_id) && user.roles.includes('auditor')))
+    if (admin || ((assignedFinance || log.care_tithe_group_id) && isChurchTithesAuditor(user, scope)))
       stages.push('churchAuditor');
     return stages;
   }
@@ -111,15 +142,14 @@ export function canReview(
 export function canFinance(
   user: Person,
   scope: Membership[],
-  log: { member_id: string; group_ids: string[]; care_tithe_group_id?: string | null },
+  log: { member_id: string; group_ids: string[]; care_tithe_group_id?: string | null; care_tithe_group_code?: string | null },
 ) {
   return (
     user.id === log.member_id ||
     user.roles.includes('admin') || user.roles.includes('pastor') ||
-    Boolean(log.care_tithe_group_id && (user.roles.includes('auditor') ||
-      scope.some((s) => s.kind === 'care' && s.group_id === log.care_tithe_group_id &&
-        s.roles.includes('auditor')))) ||
-    scope.some((s) => s.kind === 'finance' && s.roles.includes('auditor') && log.group_ids.includes(s.group_id))
+    Boolean(log.care_tithe_group_id && isChurchTithesAuditor(user, scope)) ||
+    canAuditCareTithes(user, scope, log.care_tithe_group_id, log.care_tithe_group_code) ||
+    (!log.care_tithe_group_id && scope.some((s) => s.kind === 'finance' && s.roles.includes(hasExplicitTithesScope(scope) ? 'groupAuditor' : 'auditor') && log.group_ids.includes(s.group_id)))
   );
 }
 export function isAdmin(u: Person) {

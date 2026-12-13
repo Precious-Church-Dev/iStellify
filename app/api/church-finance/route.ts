@@ -1,6 +1,6 @@
 import { query, transaction } from '@/lib/db.mjs';
 import { addDays, reviewPhase } from '@/lib/cards';
-import { cents, churchDate, reviewStages, validDay, weekStart } from '@/lib/domain';
+import { canAuditCareTithes, cents, churchDate, isChurchTithesAuditor, reviewStages, validDay, weekStart } from '@/lib/domain';
 import { driveConfigured, driveToken } from '@/lib/drive-storage';
 import { beginDriveUpload, driveUploadProgress } from '@/lib/resumable-drive';
 import { audit, digest, HttpError, memberships, requireUser, sameOrigin, token } from '@/lib/security';
@@ -11,7 +11,7 @@ type Db = { query: typeof query };
 type Giving = {
   id: string; version: number; member_id: string; name: string; pcm: string; habit: string;
   period: string; status: string; timezone: string; group_ids: string[];
-  care_tithe_group_id: string | null;
+  care_tithe_group_id: string | null; care_tithe_group_code: string | null;
   data: { amounts?: Record<string, number> };
   was_flagged: boolean; group_review: string | null; group_decision: string | null; group_feedback: string | null;
   church_decision: string | null; church_feedback: string | null; own_review_stages: string[];
@@ -47,10 +47,11 @@ async function access() {
   const user = await requireUser();
   const scope = await memberships(user.id);
   const admin = user.roles.includes('admin');
-  const churchWrite = admin || user.roles.includes('auditor');
+  const churchWrite = admin || isChurchTithesAuditor(user, scope);
   const church = churchWrite || user.roles.includes('pastor');
-  const local = scope.filter((group) => group.kind === 'care' && group.roles.includes('auditor'))
-    .map((group) => group.group_id);
+  const careGroups = await query("SELECT id,code FROM groups WHERE kind='care'");
+  const local = careGroups.rows.filter((group: { id: string; code: string }) =>
+    canAuditCareTithes(user, scope, group.id, group.code)).map((group: { id: string }) => group.id);
   if (!church && !local.length) throw new HttpError(403, 'Auditor access required.');
   return { user, scope, admin, church, churchWrite, local };
 }
@@ -58,7 +59,7 @@ async function access() {
 async function giving(db: Db, period: string, actor: string, ids: string[], includeUnassigned = false, lock = false) {
   return (await db.query(
     `SELECT l.id,l.version,l.member_id,m.name,m.pcm,m.timezone,l.habit,l.period,l.status,l.group_ids,
-      l.care_tithe_group_id,l.data-'journal'-'notes'-'extraActions' AS data,
+      l.care_tithe_group_id,(SELECT code FROM groups WHERE id=l.care_tithe_group_id) AS care_tithe_group_code,l.data-'journal'-'notes'-'extraActions' AS data,
       EXISTS(SELECT 1 FROM reviews old WHERE old.log_id=l.id AND old.version<l.version AND old.decision='flagged') AS was_flagged,
       gr.id AS group_review,gr.decision AS group_decision,gr.reason AS group_feedback,
       cr.decision AS church_decision,cr.reason AS church_feedback,
