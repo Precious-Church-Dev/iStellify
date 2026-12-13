@@ -170,6 +170,9 @@ export function reviewPhase(
     return c.day > boundaryDay || (c.day === boundaryDay && c.minutes >= minutes % 1440);
   };
   if (!reached(window.start)) return 'upcoming';
+  // Reopen the December 13 reporting week until the next Sunday begins locally.
+  if (habit === 'iTithes' && stage === 'groupAuditor' && period === '2026-12-13' && c.day < '2026-12-20')
+    return 'open';
   if (window.lock === undefined) return 'open';
   if (reached(window.lock)) return 'locked';
   return window.end !== undefined && reached(window.end) ? 'corrections' : 'open';

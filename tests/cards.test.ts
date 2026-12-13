@@ -151,3 +151,15 @@ test('custom schedules handle weekdays and weeks crossing a month boundary', () 
   assert.equal(scheduled('2026-11-01', 'monthly', { slots: [1] }), true);
   assert.equal(scheduled('2026-12-01', 'monthly', { slots: [1] }), false);
 });
+
+test('iTithes group audit reopens only for the December 13 reporting week', () => {
+  const giving = { habit: 'iTithes', period: '2026-12-13', status: 'pending', timezone: 'Asia/Manila' };
+  const at = (time: string) => new Date(time + '+08:00');
+  assert.equal(canDecideReview(giving, 'groupAuditor', at('2026-12-13T13:59:59')), false);
+  assert.equal(canDecideReview(giving, 'groupAuditor', at('2026-12-13T19:17:00')), true);
+  assert.equal(canDecideReview(giving, 'groupAuditor', at('2026-12-19T23:59:59')), true);
+  assert.equal(canDecideReview(giving, 'groupAuditor', at('2026-12-20T00:00:00')), false);
+  assert.equal(canDecideReview({ ...giving, period: '2026-12-20' }, 'groupAuditor', at('2026-12-20T18:00:00')), false);
+  assert.equal(canDecideReview({ ...giving, review_decisions: { churchAuditor: 'confirmed' } }, 'groupAuditor', at('2026-12-13T19:17:00')), false);
+  assert.equal(canDecideReview(giving, 'churchAuditor', at('2026-12-13T19:17:00')), false);
+});
