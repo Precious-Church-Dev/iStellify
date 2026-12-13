@@ -162,7 +162,7 @@ export default function ChurchFinance({ day, groupAudit, churchAudit, revision, 
             <td>{!row.group_decision && row.was_flagged ? 'Pending Reverification' : statuses[row.group_decision ?? 'pending']}{row.group_feedback && <small>{row.group_feedback}</small>}</td>
             <td>{statuses[row.church_decision ?? 'pending']}{row.church_feedback && <small>{row.church_feedback}</small>}</td>
             <td><button className="button secondary" type="button"
-              onClick={() => onReview({ ...row, selected_stage: row.review_stages.includes('groupAuditor') ? 'groupAuditor' : 'churchAuditor' })}>Open declaration</button></td>
+              onClick={() => onReview({ ...row, selected_stage: row.review_stages.includes('groupAuditor') ? 'groupAuditor' : 'churchAuditor' })}>Open iTithesSummary</button></td>
           </tr>)}</tbody>
         </table></div> : <p className="muted">No declarations for this group and week.</p>)}
         {tab !== 'group' && displayedAmounts && <dl className="amount-breakdown">
