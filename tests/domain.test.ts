@@ -8,6 +8,7 @@ import {
   cents,
   tithe,
   canReview,
+  reviewStages,
   canFinance,
   validDay,
   type Person,
@@ -87,4 +88,18 @@ test('group scope and self-review are protected', () => {
     true,
   );
   assert.equal(canFinance(member, scope, { member_id: 'two', group_ids: ['finance2'] }), false);
+});
+
+test('group auditors can verify their own giving only for an assigned group', () => {
+  const careAssignments = ['care1', 'care2'].map((group_id) => ({ ...scope[0], group_id, roles: ['auditor'] }));
+  const giving = { member_id: member.id, habit: 'iTithes', group_ids: ['finance1'] };
+  for (const group of careAssignments) {
+    const log = { ...giving, care_tithe_group_id: group.group_id };
+    assert.deepEqual(reviewStages(member, careAssignments, log), ['groupAuditor']);
+    assert.deepEqual(reviewStages({ ...member, roles: ['admin', 'auditor'] }, careAssignments, log), ['groupAuditor']);
+    assert.deepEqual(reviewStages(member, [scope[0]], log), []);
+  }
+  assert.deepEqual(reviewStages(member, [...scope, ...careAssignments], { ...giving, care_tithe_group_id: 'other' }), []);
+  assert.deepEqual(reviewStages(member, scope, giving), ['groupAuditor']);
+  assert.deepEqual(reviewStages({ ...member, roles: ['auditor'] }, scope, giving), []);
 });

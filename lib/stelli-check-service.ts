@@ -1,6 +1,6 @@
 import { BSM_FIELDS } from './prd223';
 import { cardAttachmentIds } from './card-attachments';
-import { addDays } from './cards';
+import { addDays, reviewPhase } from './cards';
 import { saveDriveAttachment } from './drive-storage';
 import { STELLI_SEEN_UPLOAD, uploadDestinationKey } from './upload-destinations';
 import { attachmentMime } from './upload-policy';
@@ -16,6 +16,7 @@ type Db = { query: typeof query };
 type CheckLog = {
   id: string; member_id: string; habit: string; period: string; version: number; status: string;
   group_ids: string[];
+  timezone?: string; grace_expires_at?: string;
   data: { attachmentIds?: unknown; attachmentId?: unknown; answer?: unknown; rating?: number; journal?: string; attendance?: string; supportRequested?: string; note?: Record<string, unknown>; amounts?: Record<string, unknown> };
 };
 type CheckMember = { id: string; pcm: string; name: string; groups: Membership[] };
@@ -55,6 +56,9 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
   const end = section === 'family' ? addDays(period, 6) : period;
   const result = await db.query(
     `SELECT id,member_id,habit,period,version,status,group_ids,
+        (SELECT timezone FROM members WHERE id=l.member_id) AS timezone,
+        (SELECT max(r.expires_at) FROM unlock_requests r WHERE r.member_id=l.member_id
+          AND r.habit=l.habit AND r.period=l.period AND r.status='used' AND r.expires_at>now()) AS grace_expires_at,
         jsonb_build_object('attachmentIds',data->'attachmentIds','attachmentId',data->>'attachmentId',
           'answer',CASE WHEN habit='iSpeak' THEN data->>'answer' END,
           'rating',CASE WHEN habit='iRate' THEN data->'rating' END,
@@ -62,7 +66,7 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
           'supportRequested',CASE WHEN habit='iRate' THEN data->>'supportRequested' END,
           'attendance',CASE WHEN habit IN ('iPraise','iCare') THEN data->>'attendance' END,
           'note',CASE WHEN habit='iNote' THEN data END) AS data
-     FROM logs WHERE habit=ANY($1::text[]) AND period BETWEEN $2 AND $3
+     FROM logs l WHERE habit=ANY($1::text[]) AND period BETWEEN $2 AND $3
        AND member_id=ANY($4::text[]) AND status<>'draft' AND NOT removed ORDER BY period,id`,
     [CHECK_ACTIVITIES[section], period, end, members],
   );
@@ -70,6 +74,12 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
 }
 
 function itemKey(member: string, habit: string) { return member + ':' + habit; }
+
+function activityReviewOpen(entry: CheckLog, now: Date) {
+  const phase = reviewPhase(entry.habit, entry.period, 'leader', now, entry.timezone);
+  return phase === 'open' || phase === 'corrections' ||
+    (phase !== 'unavailable' && Date.parse(String(entry.grace_expires_at ?? '')) > now.getTime());
+}
 
 export async function activitySnapshot(
   db: Db, user: Person, scope: Membership[], section: ActivitySection, period: string, group: CheckGroup,
@@ -109,12 +119,15 @@ export async function activitySnapshot(
   }
   const votesByItem = new Map<string, { total: number; voted: boolean; rejected: boolean; screenshots?: string[] }>(votes.rows.map((vote: { member_id: string; habit: string; total: number; voted: boolean; rejected: boolean; screenshots?: string[] }) =>
     [itemKey(vote.member_id, vote.habit), vote] as const));
+  const now = new Date();
   const rows = members.flatMap(({ id, pcm, name, access }) =>
     CHECK_ACTIVITIES[section].map((habit) => {
       const key = itemKey(id, habit);
       const entries = entriesByItem.get(key) ?? [];
       const vote = votesByItem.get(key);
       const progress = entries.length ? vote?.total ?? 0 : 0;
+      const eligible = !board && access.verify && Boolean(entries.length) && !vote?.voted && progress < access.target;
+      const open = eligible && activityReviewOpen(entries[0], now);
       const details = !board && (access.verify || checkOversight(user)) ? entries[0]?.data : undefined;
       const digitalNote = details?.note;
       const notes = digitalNote ? BSM_FIELDS.flatMap(({ label, legacy }, index) => {
@@ -125,7 +138,8 @@ export async function activitySnapshot(
         id, pcm, name, habit, familyId: section === 'care' ? group.group_id : access.family?.group_id ?? '',
         family: section === 'care' ? group.name : access.family?.name ?? 'Unassigned family',
         submitted: entries.length, progress, target: access.target,
-        canVerify: !board && access.verify && Boolean(entries.length) && !vote?.voted && progress < access.target,
+        canVerify: open,
+        reviewWindowClosed: eligible && !open,
         rejected: !board && vote?.rejected === true,
         screenshots: board ? [] : vote?.screenshots ?? [],
         notes,
@@ -156,6 +170,7 @@ export async function verifyActivity(
   const logs = await checkLogs(db, section, period, [member], group);
   const entry = logs.find((log) => log.habit === habit);
   if (!entry) throw new HttpError(409, 'There is no submission to verify in this group.');
+  if (!activityReviewOpen(entry, new Date())) throw new HttpError(403, 'This review window is closed.');
   if (evidenceVersion !== undefined && evidenceVersion !== entry.version)
     throw new HttpError(409, 'The submission changed. Reload and review the current evidence.');
   if (!approved && (section !== 'care' || habit === 'iRate'))

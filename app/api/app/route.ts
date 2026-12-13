@@ -613,7 +613,10 @@ export async function POST(req: Request) {
       if (data.notes?.length > 12000 || data.answer?.length > 12000 || data.journal?.length > 12000)
         fail('Please keep notes under 12,000 characters.');
       const groups = await memberships(subject.id);
-      const titheCareGroups = groups.filter((group) => group.kind === 'care');
+      const memberCareGroups = groups.filter((group) => group.kind === 'care' &&
+        group.roles.some((role) => role !== 'auditor'));
+      const titheCareGroups = memberCareGroups.length ? memberCareGroups :
+        groups.filter((group) => group.kind === 'care');
       const titheCareGroup = habit === 'iTithes' && titheCareGroups.length === 1
         ? titheCareGroups[0].group_id : null;
       const groupsForHabit = groups.filter((s) =>

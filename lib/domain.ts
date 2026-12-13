@@ -73,9 +73,10 @@ export type ReviewStage = 'leader' | 'groupAuditor' | 'churchAuditor';
 export function reviewStages(
   user: Person,
   scope: Membership[],
-  log: { member_id: string; habit: string; group_ids: string[]; care_tithe_group_id?: string },
+  log: { member_id: string; habit: string; group_ids: string[]; care_tithe_group_id?: string | null },
 ): ReviewStage[] {
-  if (user.id === log.member_id || !WEEKLY.concat(MONTHLY).includes(log.habit)) return [];
+  if (!WEEKLY.concat(MONTHLY).includes(log.habit)) return [];
+  const own = user.id === log.member_id;
   const admin = user.roles.includes('admin');
   const assigned = scope.filter((s) => log.group_ids.includes(s.group_id));
   if (log.habit === 'iTithes') {
@@ -83,12 +84,15 @@ export function reviewStages(
     const assignedFinance = assigned.some((s) => s.kind === 'finance' && s.roles.includes('auditor'));
     const assignedCare = scope.some((s) => s.kind === 'care' &&
       s.group_id === log.care_tithe_group_id && s.roles.includes('auditor'));
+    if (own) return assignedCare || (!log.care_tithe_group_id && assignedFinance && !user.roles.includes('auditor'))
+      ? ['groupAuditor'] : [];
     if (admin || assignedCare || (assignedFinance && !user.roles.includes('auditor')))
       stages.push('groupAuditor');
     if (admin || ((assignedFinance || log.care_tithe_group_id) && user.roles.includes('auditor')))
       stages.push('churchAuditor');
     return stages;
   }
+  if (own) return [];
   if (SERVANT_VERIFIED_CARDS.includes(log.habit))
     return assigned.some((s) => isFcgCareGroup(s) && s.roles.includes('servant')) ? ['leader'] : [];
   return admin ||
@@ -100,7 +104,7 @@ export function reviewStages(
 export function canReview(
   user: Person,
   scope: Membership[],
-  log: { member_id: string; habit: string; group_ids: string[] },
+  log: Parameters<typeof reviewStages>[2],
 ) {
   return reviewStages(user, scope, log).length > 0;
 }
