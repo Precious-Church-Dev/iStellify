@@ -13,7 +13,7 @@ type Giving = {
   period: string; status: string; timezone: string; group_ids: string[];
   care_tithe_group_id: string | null; care_tithe_group_code: string | null;
   data: { amounts?: Record<string, number> };
-  was_flagged: boolean; group_review: string | null; group_decision: string | null; group_feedback: string | null;
+  was_flagged: boolean; group_review: string | null; group_reviewer_id: string | null; group_decision: string | null; group_feedback: string | null;
   church_decision: string | null; church_feedback: string | null; own_review_stages: string[];
 };
 const fields = ['gift', 'offering', 'tithes', 'bob', 'net'];
@@ -61,11 +61,11 @@ async function giving(db: Db, period: string, actor: string, ids: string[], incl
     `SELECT l.id,l.version,l.member_id,m.name,m.pcm,m.timezone,l.habit,l.period,l.status,l.group_ids,
       l.care_tithe_group_id,(SELECT code FROM groups WHERE id=l.care_tithe_group_id) AS care_tithe_group_code,l.data-'journal'-'notes'-'extraActions' AS data,
       EXISTS(SELECT 1 FROM reviews old WHERE old.log_id=l.id AND old.version<l.version AND old.decision='flagged') AS was_flagged,
-      gr.id AS group_review,gr.decision AS group_decision,gr.reason AS group_feedback,
+      gr.id AS group_review,gr.reviewer_id AS group_reviewer_id,gr.decision AS group_decision,gr.reason AS group_feedback,
       cr.decision AS church_decision,cr.reason AS church_feedback,
       ARRAY(SELECT DISTINCT stage FROM reviews WHERE log_id=l.id AND version=l.version AND reviewer_id=$2 AND stage IS NOT NULL) AS own_review_stages
     FROM logs l JOIN members m ON m.id=l.member_id
-    LEFT JOIN LATERAL (SELECT id,decision,reason FROM reviews WHERE log_id=l.id AND version=l.version
+    LEFT JOIN LATERAL (SELECT id,reviewer_id,decision,reason FROM reviews WHERE log_id=l.id AND version=l.version
       AND stage='groupAuditor' ORDER BY created_at DESC,id DESC LIMIT 1) gr ON true
     LEFT JOIN LATERAL (SELECT decision,reason FROM reviews WHERE log_id=l.id AND version=l.version
       AND stage='churchAuditor' ORDER BY created_at DESC,id DESC LIMIT 1) cr ON true
@@ -129,7 +129,8 @@ export async function GET(request: Request) {
         status: saved ? (current || saved.status === 'correction' ? saved.status : 'changed') : 'draft',
         submittedAmounts: saved?.snapshot.amounts ?? null,
         groupNote: saved?.group_note || '', churchNote: saved?.church_note || '',
-        differentChurchReviewer: Boolean(saved && saved.group_reviewer !== ctx.user.id),
+        differentChurchReviewer: Boolean(saved && saved.group_reviewer !== ctx.user.id &&
+          !entries.some((entry) => entry.member_id === ctx.user.id && entry.group_reviewer_id === ctx.user.id)),
         groupVerified: entries.filter((log) => log.group_decision === 'confirmed').length,
         entries: entries.map((log) => ({
           ...log,
@@ -288,7 +289,8 @@ export async function POST(request: Request) {
         if (reviewPhase('iTithes', period, 'churchAuditor') !== 'open')
           throw new HttpError(403, 'Church auditor review opens Sunday at 6:00 PM Manila time.');
         if (!prior || prior.status !== 'submitted' || prior.snapshot.signature !== report.signature ||
-          prior.group_reviewer === ctx.user.id)
+          prior.group_reviewer === ctx.user.id ||
+          rows.some((row) => row.member_id === ctx.user.id && row.group_reviewer_id === ctx.user.id))
           throw new HttpError(409, 'A different auditor must review a current submitted summary.');
         if (!['verified', 'correction'].includes(body.decision) ||
           (body.decision === 'correction' && !feedback))

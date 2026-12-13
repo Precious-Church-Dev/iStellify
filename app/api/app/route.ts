@@ -1286,7 +1286,7 @@ export async function POST(req: Request) {
       if ((!church && b.scope !== 'group') || typeof b.id !== 'string' || !Array.isArray(b.groups) ||
           b.groups.some((id: unknown) => typeof id !== 'string') || (!church && b.groups.length === 0))
         fail('Choose a member and an audit scope.');
-      const groups = church ? [] : [...new Set(b.groups as string[])];
+      const groups = [...new Set(b.groups as string[])];
       await transaction(async (db: { query: typeof query }) => {
         const member = await db.query('SELECT id FROM members WHERE id=$1 AND active FOR UPDATE', [b.id]);
         if (!member.rows.length) fail('Choose an active member.');
@@ -1297,13 +1297,15 @@ export async function POST(req: Request) {
         );
         if (valid.rows.length !== groups.length) fail('Each finance group must have a matching Care Group.');
         await db.query("UPDATE memberships SET roles=array_remove(roles,'groupAuditor') WHERE member_id=$1 AND 'groupAuditor'=ANY(roles)", [b.id]);
+        await db.query("UPDATE memberships SET roles=array_remove(roles,'ownTithesAuditor') WHERE member_id=$1 AND 'ownTithesAuditor'=ANY(roles)", [b.id]);
         if (church) {
           await db.query("UPDATE members SET roles=array_append(roles,'auditor') WHERE id=$1 AND NOT 'auditor'=ANY(roles)", [b.id]);
-        } else {
+        }
+        if (groups.length) {
           await db.query("INSERT INTO memberships(member_id,group_id,roles) " +
-            "SELECT $1,id,ARRAY['auditor','groupAuditor'] FROM unnest($2::text[]) AS target(id) " +
+            "SELECT $1,id,$3::text[] FROM unnest($2::text[]) AS target(id) " +
             "ON CONFLICT(member_id,group_id) DO UPDATE SET roles=ARRAY(SELECT DISTINCT unnest(memberships.roles || excluded.roles))",
-            [b.id, groups]);
+            [b.id, groups, church ? ['ownTithesAuditor'] : ['auditor','groupAuditor']]);
         }
         await audit(u.id, 'finance.auditScope.assign', b.id, { groups, church }, db);
       });

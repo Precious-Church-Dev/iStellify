@@ -116,7 +116,13 @@ export function reviewStages(
     const assignedCare = canAuditCareTithes(user, scope, log.care_tithe_group_id, log.care_tithe_group_code);
     const legacyGroup = !log.care_tithe_group_id && assigned.some((group) => hasExplicitTithesScope(scope)
       ? group.kind === 'finance' && group.roles.includes('groupAuditor') : isLegacyGroupAuditor(user, group));
-    if (own) return assignedCare || legacyGroup ? ['groupAuditor'] : [];
+    if (own) {
+      const careCode = log.care_tithe_group_code ? financeCareCode(log.care_tithe_group_code) : undefined;
+      const ownChurchGroup = isChurchTithesAuditor(user, scope) && Boolean(log.care_tithe_group_id && careCode) &&
+        scope.some((group) => group.kind === 'finance' && group.roles.includes('ownTithesAuditor') &&
+          financeCareCode(group.code) === careCode);
+      return assignedCare || legacyGroup || ownChurchGroup ? ['groupAuditor'] : [];
+    }
     if (admin || assignedCare || legacyGroup)
       stages.push('groupAuditor');
     if (admin || ((assignedFinance || log.care_tithe_group_id) && isChurchTithesAuditor(user, scope)))
