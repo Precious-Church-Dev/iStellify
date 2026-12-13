@@ -32,6 +32,7 @@ export default function CardUnlockControls({ member, groups, grants, act }: {
           from: form.get('historyFrom'), through: form.get('historyThrough'),
         } } : {}),
       });
+      setFeedback(mode === 'lock' ? 'Selected cards locked.' : 'Selected cards unlocked.');
     } catch (failure) {
       setFeedback((failure as Error).message);
       setError(true);
@@ -64,8 +65,9 @@ export default function CardUnlockControls({ member, groups, grants, act }: {
       </fieldset>
       <label className="check-card">
         <input type="checkbox" checked={includeHistory} onChange={(event) => setIncludeHistory(event.target.checked)} />
-        Also allow updates to past activity records
+        Limit past activity updates to a date range
       </label>
+      <p className="fine-print">By default, an unlock includes past activity dates through today.</p>
       {includeHistory && <fieldset>
         <legend>Past activity dates</legend>
         <label>From <input type="date" name="historyFrom" max={today} required /></label>

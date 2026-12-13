@@ -1,25 +1,22 @@
 'use client';
-import { activityRecordChangeOpen, cardChangeOpen, cardUpdateOpen } from '@/lib/card-update-policy';
+import { cardChangeOpen, cardUpdateOpen } from '@/lib/card-update-policy';
 import { useState } from 'react';
 import { BookOpen, ChevronDown, Plus } from 'lucide-react';
 import { addDays, localClock } from '@/lib/cards';
 import { weekStart } from '@/lib/domain';
 import {
-  LIFE_CATALOG, lifeDeadline, lifeOpen, lifePeriod, lifeScheduled, template, trackerFor, weekdays,
+  LIFE_CATALOG, lifeDeadline, lifePeriod, trackerFor, weekdays,
   legacyLifeLabel,
   type LifeConfig, type LifeEntry,
 } from '@/lib/stelli-life';
 import { configFor, lifeStreak } from '@/lib/stelli-streaks';
+import { entryVersion, lifeEntryAccess, occurrenceVersion } from '@/lib/stelli-life-entry';
 import type { ManagedCard } from '@/lib/stelli-life-service';
 import LifeCardConfig, { type Configure } from './LifeCardConfig';
 import LifeActivity from './LifeActivity';
 
 function recordFor(card: ManagedCard, day: string, current: LifeConfig) {
   return card.logs.find((item) => item.period === lifePeriod(current.cadence, day));
-}
-function entryConfig(card: ManagedCard, entry: LifeEntry | undefined, day: string) {
-  return (entry && card.versions.find((item) => item.revision === entry.data.configRevision)?.config) ??
-    configFor(card.versions, day);
 }
 
 function WeightHistory({ card, config }: { card: ManagedCard; config: LifeConfig }) {
@@ -75,19 +72,9 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
   const nextChange = addDays(weekStart(today), dayOfWeek !== 0 || localClock(now, zone).minutes >= 15 * 60 ? 7 : 0);
   const selected = logging && cards.find((card) => card.id === logging.card);
   const selectedEntry = selected && logging ? selected.logs.find((entry) => entry.period === logging.period) : undefined;
-  const selectedConfig = selected && logging ? entryConfig(selected, selectedEntry, logging.day) : undefined;
+  const selectedConfig = selected && logging ? entryVersion(selected.versions, logging.day, selectedEntry)?.config : undefined;
   function canLog(card: ManagedCard, day: string, config: LifeConfig, entry?: LifeEntry) {
-    const recordToday = localClock(now, config.zone).day;
-    const currentPeriod = lifePeriod(config.cadence, day) === lifePeriod(config.cadence, recordToday);
-    const canChangeRecord = activityRecordChangeOpen(state.cardGrants, 'life', day, recordToday, currentPeriod, now, zone);
-    return !card.archived && day <= today && day >= card.start && (!card.ends || day <= card.ends || Boolean(entry)) &&
-      !card.pauses.some((pause) => day >= pause.start && (!pause.end || day < pause.end)) &&
-      (lifeScheduled(config, day) || trackerFor(card.life_type) === 'intake' ||
-        card.life_type === 'iNap') &&
-      (canChangeRecord || (entry?.status !== 'confirmed' && lifeOpen(config, day, now, {
-        dailyDays: life.policy?.dailyDays,
-        periodMinutes: entry ? life.policy?.periodMinutes : 0,
-      })));
+    return lifeEntryAccess(card, day, config, entry, state.cardGrants, now, zone, life.policy).editable;
   }
   const guides = selected ? state.resources.filter((resource: any) =>
     !resource.archived && resource.life_cards?.includes(selected.life_type) && (resource.document_url || resource.video_url))
@@ -103,14 +90,13 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
   function showCard(card: ManagedCard) {
-    const current = configFor(card.versions, date) ?? card.versions.at(-1)?.config;
+    const current = occurrenceVersion(card.versions, date)?.config;
     const live = configFor(card.versions, today) ?? current;
     if (!current || !live) return null;
     const version = card.versions[0];
     const period = lifePeriod(current.cadence, date);
     const entry = recordFor(card, date, current);
-    const day = entry?.data.actualOn ||
-      (period === lifePeriod(current.cadence, today) ? today : date);
+    const day = entry?.data.actualOn || date;
     const streak = current.cadence === 'daily' ? lifeStreak(card.logs, card.versions, today, card.pauses) : null;
     return <section key={card.id} className="panel life-commitment">
       <div className="section-heading">
@@ -128,24 +114,24 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
       {current.cadence === 'daily' ? <div className="life-week">
         {weekdays.map((name, index) => {
           const occurrence = addDays(week, index);
-          const cfg = configFor(card.versions, occurrence);
           const log = card.logs.find((row) => row.period === occurrence);
-          const activeDay = Boolean(cfg?.cadence === 'daily' && occurrence >= card.start &&
-            (!card.ends || occurrence <= card.ends) && lifeScheduled(cfg, occurrence));
-          const editable = Boolean(cfg && canLog(card, occurrence, cfg, log));
+          const cfg = entryVersion(card.versions, occurrence, log)?.config;
+          const access = cfg?.cadence === 'daily' && lifeEntryAccess(card, occurrence, cfg, log, state.cardGrants, now, zone, life.policy);
+          const editable = Boolean(access && access.editable);
           const wasPaused = card.pauses.some((pause) => occurrence >= pause.start && (!pause.end || occurrence < pause.end));
-          const status = log ? reviewLabel(log) : wasPaused
-            ? 'Paused' : !activeDay ? 'Unscheduled' : occurrence > today ? 'Future' : editable ? 'Incomplete' : 'Missed';
-          return <button key={occurrence} type="button" className={'life-day ' + (log?.data.achieved ? 'life-day-complete' : '')}
-            disabled={!editable && !log} onClick={() => setLogging({ card: card.id, day: occurrence, period: occurrence })}>
+          const dailyLog = cfg?.cadence === 'daily' ? log : undefined;
+          const status = dailyLog ? reviewLabel(dailyLog) : editable ? 'Incomplete' : wasPaused
+            ? 'Paused' : !(access && access.scheduled) ? 'Unscheduled' : occurrence > today ? 'Future' : 'Missed';
+          return <button key={occurrence} type="button" className={'life-day ' + (dailyLog?.data.achieved ? 'life-day-complete' : '')}
+            disabled={!editable && !dailyLog} onClick={() => setLogging({ card: card.id, day: occurrence, period: occurrence })}>
             <strong>{name.slice(0, 3)} {occurrence.slice(-2)}</strong><small>{status}</small>
           </button>;
         })}
       </div> : <div className="life-period">
         <p><strong>{period}</strong> · Due {lifeDeadline(current, date)} at {current.time} · {current.zone}</p>
         <p>{entry ? reviewLabel(entry) + ' · ' + entry.data.summary + ' · Recorded for ' + entry.data.actualOn :
-          card.paused ? 'Paused' : day > today || day < card.start ? 'Future' :
-            canLog(card, day, current) ? 'Incomplete' : 'Missed'}</p>
+          canLog(card, day, current) ? 'Incomplete' :
+            card.paused ? 'Paused' : day > today || day < card.start ? 'Future' : 'Missed'}</p>
         <button className="button secondary" type="button" disabled={!entry && !canLog(card, day, current)}
           onClick={() => setLogging({ card: card.id, day, period })}>{entry ? 'Open activity' : 'Log activity'}</button>
       </div>}
@@ -158,7 +144,8 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
         <summary>Activity history</summary>
         <ul>{card.logs.map((log) => <li key={log.id}>
           <button className="text-button" type="button" onClick={() => setLogging({
-            card: card.id, day: log.data.actualOn, period: log.period,
+            card: card.id, day: entryVersion(card.versions, log.data.actualOn, log)?.config.cadence === 'daily'
+              ? log.period : log.data.actualOn, period: log.period,
           })}>{log.period} · {log.data.summary}</button>
         </li>)}</ul>
       </details>}

@@ -373,7 +373,7 @@ fromDay.setUTCDate(fromDay.getUTCDate() - 1);
 const outOfRange = fromDay.toISOString().slice(0, 10);
 const prayer = { action: 'log', habit: 'iPray', data: { morning: true, duration: 10 } };
 await cardUpdates('light', 'manual');
-assert.equal((await call(scopedMember, { ...prayer, date: historyFrom })).status, 403);
+assert.equal((await call(scopedMember, { ...prayer, date: outOfRange })).status, 200);
 await cardUpdates('light', 'manual', alexId, { from: historyFrom, through: scopedWeek });
 assert.equal((await call(scopedMember, { ...prayer, date: outOfRange })).status, 403);
 assert.equal((await call(scopedMember, { ...prayer, date: historyFrom })).status, 200);
@@ -383,6 +383,15 @@ const savedPrayer = (await call(scopedMember, undefined, historyFrom)).body.logs
 assert.ok(savedPrayer);
 const editedPrayer = { ...prayer, date: historyFrom, version: savedPrayer.version, data: { morning: true, duration: 20 } };
 assert.equal((await call(scopedMember, editedPrayer)).status, 200);
+const weekday = new Date(historyFrom + 'T12:00:00Z');
+weekday.setUTCDate(weekday.getUTCDate() + 2);
+const weekdayDate = weekday.toISOString().slice(0, 10);
+assert.equal((await call(scopedMember, { ...prayer, date: weekdayDate })).status, 200);
+const weekHistory = await fetch(base + '/api/app?' + new URLSearchParams({
+  cardHistory: 'iPray', date: historyFrom, through: weekdayDate,
+}), { headers: { Cookie: scopedMember } });
+assert.equal(weekHistory.status, 200);
+assert.deepEqual((await weekHistory.json()).logs.map((entry) => entry.period).sort(), [historyFrom, weekdayDate]);
 console.log('PASS Admin can reopen an explicit weeks-long range of daily records');
 for (const [habit, data] of [
   ['iCare', { attendance: 'Yes', completedOnTime: true }],

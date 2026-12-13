@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '../lib/card-attachments.ts';
 import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardLogOpen, type CardUpdateGrant } from '../lib/card-update-policy.ts';
+import { LIGHT_SCHEDULE } from '../lib/cards.ts';
 import { canFinance, reviewStages, type Membership, type Person } from '../lib/domain.ts';
 import { activityCheckAccess, checkSections, inActivityGroup, tithesStage } from '../lib/stelli-check.ts';
 
@@ -86,7 +87,7 @@ test('historical daily record access is inclusive, date-scoped and independent o
     ...current, record_access: 'range', history_from: '2026-12-12', history_through: '2027-01-02',
   };
   assert.equal(cardChangeOpen([current], 'light', weekday, zone), true);
-  assert.equal(cardLogOpen([current], 'light', 'iRead', '2027-01-02', weekday, zone, true), false);
+  assert.equal(cardLogOpen([current], 'light', 'iRead', '2027-01-02', weekday, zone, true), true);
   assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-12', weekday, zone, true), true);
   assert.equal(cardEntryChangeOpen([range], 'light', 'iRead', '2027-01-02', weekday, zone), true);
   assert.equal(cardEntryChangeOpen([range], 'light', 'iRead', '2027-01-03', weekday, zone), false);
@@ -99,4 +100,16 @@ test('historical daily record access is inclusive, date-scoped and independent o
   const sunday = new Date('2027-01-17T06:00:00Z');
   assert.equal(cardEntryChangeOpen([], 'light', 'iRead', '2027-01-16', sunday, zone), false);
   assert.equal(cardEntryChangeOpen([], 'light', 'iRead', '2027-01-17', sunday, zone), true);
+});
+
+test('every StelliLight card can backfill or correct an older occurrence with its unlock', () => {
+  const now = new Date('2027-01-20T02:00:00Z');
+  const grant: CardUpdateGrant = { member_id: 'm', card_type: 'light', expires_at: null, until_submission: false };
+  for (const habit of Object.keys(LIGHT_SCHEDULE)) {
+    for (const finalized of [false, true]) {
+      assert.equal(cardLogOpen([], 'light', habit, '2026-12-13', now, 'Asia/Manila', finalized), false, habit);
+      assert.equal(cardLogOpen([grant], 'light', habit, '2026-12-13', now, 'Asia/Manila', finalized), true, habit);
+      assert.equal(cardLogOpen([grant], 'light', habit, '2027-01-21', now, 'Asia/Manila', finalized), false, habit);
+    }
+  }
 });

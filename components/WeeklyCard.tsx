@@ -1,5 +1,5 @@
 'use client';
-import { cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
+import { cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import StelliLightSchedule from './StelliLightSchedule';
 import { useEffect, useState } from 'react';
@@ -11,7 +11,6 @@ import {
   cardPeriod,
   fragments,
   hasTemporaryLightAccess,
-  scheduled,
 } from '@/lib/cards';
 import { weekStart } from '@/lib/domain';
 import IBlockPanel from './IBlockPanel';
@@ -25,6 +24,13 @@ import {
   submissionStars,
   wasOnTime,
 } from '@/lib/card-blocks';
+
+async function loadHistory(url: string, signal?: AbortSignal) {
+  const response = await fetch(url, { signal });
+  const body = await response.json();
+  if (!response.ok) throw Error(body.error);
+  return body.logs as any[];
+}
 
 export default function WeeklyCard({
   habit,
@@ -46,8 +52,8 @@ export default function WeeklyCard({
   const commitment = state.commitments.find((c: any) => c.id === habit);
   const frequency = commitment?.frequency || 'daily';
   const [week, setWeek] = useState(frequency === 'monthly' ? date : weekStart(date)),
-    [logs, setLogs] = useState<any[]>(state.logs),
-    [selected, setSelected] = useState(date),
+    [history, setHistory] = useState<{ url: string; logs: any[] }>(),
+    [focusedDate, setSelected] = useState(date),
     [drafts, setDrafts] = useState<Record<string, any>>({}),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
@@ -60,19 +66,6 @@ export default function WeeklyCard({
     const timer = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    let live = true;
-    fetch('/api/app?' + new URLSearchParams({ subject: state.subject.id, date: week }))
-      .then(async (r) => {
-        const b = await r.json();
-        if (!r.ok) throw Error(b.error);
-        if (live) setLogs(b.logs);
-      })
-      .catch((e) => setError(e.message));
-    return () => {
-      live = false;
-    };
-  }, [week, state.subject.id]);
   const days =
     frequency === 'monthly'
       ? Array.from({ length: 3 }, (_, i) => {
@@ -87,7 +80,7 @@ export default function WeeklyCard({
             last.setUTCMonth(last.getUTCMonth() + 1, 0);
             const list = [];
             for (
-              let d = addDays(first, (7 - new Date(first + 'T12:00:00Z').getUTCDay()) % 7);
+              let d = weekStart(first);
               d <= last.toISOString().slice(0, 10);
               d = addDays(d, 7)
             )
@@ -95,7 +88,22 @@ export default function WeeklyCard({
             return list;
           })()
         : Array.from({ length: 7 }, (_, i) => addDays(week, i));
+  const keyFor = (day: string) => cardPeriod(habit, day, frequency);
+  const selected = days.some((day) => keyFor(day) === keyFor(focusedDate)) ? focusedDate : days[0];
+  const historyUrl = '/api/app?' + new URLSearchParams({
+    subject: state.subject.id, cardHistory: habit, date: days[0], through: days[days.length - 1],
+  });
+  const loaded = history?.url === historyUrl;
+  const logs = loaded ? history.logs : [];
+  useEffect(() => {
+    const controller = new AbortController();
+    loadHistory(historyUrl, controller.signal)
+      .then((logs) => setHistory({ url: historyUrl, logs }))
+      .catch((error) => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [historyUrl]);
   function shift(direction: number) {
+    if (busy || uploading) return;
     if (frequency === 'daily') setWeek(addDays(week, direction * 7));
     else {
       const d = new Date(week + 'T12:00:00Z');
@@ -104,9 +112,9 @@ export default function WeeklyCard({
       setWeek(d.toISOString().slice(0, 10));
     }
     setDrafts({});
+    setError('');
   }
   const labels = habit === 'iRead' ? READ_TYPES : habit === 'iPray' ? PRAYER_TYPES : ['iAct Done'];
-  const keyFor = (day: string) => cardPeriod(habit, day, frequency);
   const existing = (day: string) =>
     logs.find((l: any) => l.habit === habit && l.period === keyFor(day));
   const values = (day: string) => drafts[day] || existing(day)?.data || {};
@@ -128,12 +136,11 @@ export default function WeeklyCard({
         Date.parse(r.expires_at) > clock.getTime(),
     );
   const open = (day: string) =>
-    (!commitment || scheduled(day, frequency, commitment.schedule)) &&
-    (!commitment ||
-      day >= String(commitment.start_date).slice(0, 10) ||
-      keyFor(day) === keyFor(state.today)) &&
-    (cardLogOpen(state.cardGrants, commitment ? 'life' : 'light', habit, day, clock,
-      state.timezone, Boolean(existing(day) && existing(day).status !== 'draft'), frequency) || Boolean(grace(day)));
+    loaded && (Boolean(grace(day)) ||
+    ((!commitment || commitmentOccurrence(commitment, day) ||
+      cardEntryGrantOpen(state.cardGrants, 'life', habit, day, clock, state.timezone, frequency)) &&
+      cardLogOpen(state.cardGrants, commitment ? 'life' : 'light', habit, day, clock,
+        state.timezone, Boolean(existing(day) && existing(day).status !== 'draft'), frequency)));
   const update = (day: string, k: string, v: any) => {
     setDrafts((d) => ({ ...d, [day]: { ...values(day), [k]: v } }));
     setSelected(day);
@@ -208,12 +215,7 @@ export default function WeeklyCard({
       });
       setNotice(draft ? 'Draft saved.' : 'Submission saved. Stellar Fragments updated.');
       setDrafts({});
-      const r = await fetch(
-        '/api/app?' + new URLSearchParams({ subject: state.subject.id, date: week }),
-      );
-      const b = await r.json();
-      if (!r.ok) throw Error(b.error);
-      setLogs(b.logs);
+      setHistory({ url: historyUrl, logs: await loadHistory(historyUrl) });
       onSaved();
     } catch (e) {
       setError((e as Error).message);
@@ -226,6 +228,7 @@ export default function WeeklyCard({
     return onTime === undefined ? '' : onTime ? 'Yes' : 'No';
   };
   function report() {
+    if (!loaded) return;
     const rows = [
       ['StelliCard', 'Date', 'Status', ...labels, 'Actual minutes', 'On time'],
       ...days.map((day) => [
@@ -295,7 +298,7 @@ export default function WeeklyCard({
           <button className="icon-button" aria-label="Next week" onClick={() => shift(1)}>
             <ChevronRight />
           </button>
-          <button className="text-button" onClick={report}>
+          <button className="text-button" onClick={report} disabled={!loaded}>
             <Download size={15} />
             Report Generator
           </button>
@@ -356,7 +359,7 @@ export default function WeeklyCard({
                   {days.map((day) => (
                     <td key={day}>
                       <small>
-                        {existing(day)
+                        {!loaded ? 'Loading…' : existing(day)
                           ? existing(day).status === 'draft'
                             ? 'Draft'
                             : 'Submitted'
@@ -486,16 +489,15 @@ export default function WeeklyCard({
                 try {
                   await act({ action: 'removeCardEntry', subject: state.subject.id, habit, date: selected,
                     version: existing(selected).version });
-                  setLogs((prior: any[]) => prior.filter((entry) => entry.id !== existing(selected).id));
+                  const removedId = existing(selected).id;
+                  setHistory({ url: historyUrl, logs: logs.filter((entry) => entry.id !== removedId) });
                   setDrafts({});
                   setNotice('Card entry removed.');
                 } catch (failure) { setError((failure as Error).message); }
                 finally { setBusy(false); }
               }}>Remove card entry</button>}
             <p className="fine-print">
-              {state.timezone} · Daily habits open only for today; weekly and monthly habits open
-              for their current period. Past periods without a log show No Submission / Absent.
-              Future periods remain locked. Changes to a different week clear unsaved edits.
+              {state.timezone} · Choose a date to view its activity. An administrator can unlock past dates.
             </p>
           </div>
         </div>

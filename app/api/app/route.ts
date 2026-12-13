@@ -1,5 +1,5 @@
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
-import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
+import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
@@ -38,12 +38,12 @@ import {
   submissionStars,
 } from '@/lib/card-blocks';
 import {
+  addDays,
   cardPeriod,
   localClock,
   submissionOpen,
   canDecideReview,
   READ_TYPES,
-  scheduled,
 } from '@/lib/cards';
 import { query, transaction } from '@/lib/db.mjs';
 import {
@@ -115,6 +115,26 @@ export async function GET(req: Request) {
     const user = await requireUser(),
       url = new URL(req.url),
       subject = await subjectFor(user, url.searchParams.get('subject') || user.id);
+    const historyCard = url.searchParams.get('cardHistory');
+    if (historyCard) {
+      const from = url.searchParams.get('date') ?? '';
+      const through = url.searchParams.get('through') ?? '';
+      if (!validDay(from) || !validDay(through) || through < from || through > addDays(from, 93))
+        fail('Choose a valid activity history range.');
+      const commitment = !builtInCard(historyCard) && (await run(
+        'SELECT frequency FROM commitments WHERE id=$1 AND member_id=$2 AND life_type IS NULL AND NOT archived',
+        [historyCard, subject.id],
+      ))[0];
+      if (!commitment && !builtInCard(historyCard)) fail('This card is unavailable.', 404);
+      const periods = new Set<string>();
+      for (let date = from; date <= through; date = addDays(date, 1))
+        periods.add(cardPeriod(historyCard, date, commitment?.frequency));
+      const logs = await run(
+        'SELECT * FROM logs WHERE member_id=$1 AND habit=$2 AND NOT removed AND period=ANY($3::text[])',
+        [subject.id, historyCard, [...periods]],
+      );
+      return Response.json({ logs }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const scope = await memberships(user.id),
       subjectScope = subject.id === user.id ? scope : await memberships(subject.id);
     const memberTimezone =
@@ -487,15 +507,6 @@ export async function POST(req: Request) {
         commitment = c[0];
         if (FLEXIBLE_PHYSICAL_CARDS.includes(commitment.habit)) physicalCard = commitment.habit;
         frequency = commitment.frequency;
-        if (!scheduled(day, frequency, c[0].schedule))
-          fail('This habit is not scheduled for this day or period.');
-        if (
-          day < String(c[0].start_date).slice(0, 10) &&
-          (frequency === 'daily' ||
-            cardPeriod(habit, day, frequency) !==
-              cardPeriod(habit, String(c[0].start_date).slice(0, 10), frequency))
-        )
-          fail('This habit had not started yet.');
       }
       const period = cardPeriod(habit, day, frequency);
       const grace = (
@@ -646,6 +657,9 @@ export async function POST(req: Request) {
           [subject.id, habit, period],
         );
         const log = prior.rows[0];
+        if (commitment && !commitmentOccurrence(commitment, day) && !grace &&
+            !cardEntryGrantOpen(grants, type, habit, day, now, zone, frequency))
+          fail('This habit is outside its schedule. Ask for a card unlock to log that date.', 403);
         const titheCorrection = habit === 'iTithes' && log?.care_tithe_group_id &&
           !log.removed && log.status === 'flagged' && !b.draft;
         if (!titheCorrection && !grace && !cardLogOpen(grants, type, habit, day, now, zone,

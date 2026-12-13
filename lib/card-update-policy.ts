@@ -1,5 +1,5 @@
 import { iBlockWindowOpen } from './card-blocks.ts';
-import { cardPeriod, localClock, memberSubmissionOpen } from './cards.ts';
+import { cardPeriod, localClock, memberSubmissionOpen, scheduled } from './cards.ts';
 
 export const CARD_TYPES = ['light', 'life'] as const;
 export type CardType = typeof CARD_TYPES[number];
@@ -31,7 +31,7 @@ export function activityRecordGrantOpen(
 ) {
   const grant = activeCardGrant(grants, type, now);
   if (!grant || day > today) return false;
-  if (currentPeriod || grant.record_access == null) return true;
+  if (currentPeriod || grant.record_access !== 'range') return true;
   return grant.record_access === 'range' && Boolean(grant.history_from && grant.history_through &&
     day >= grant.history_from && day <= grant.history_through);
 }
@@ -51,6 +51,25 @@ export function cardEntryChangeOpen(
   const today = localClock(now, zone).day;
   const currentPeriod = cardPeriod(habit, day, frequency) === cardPeriod(habit, today, frequency);
   return activityRecordChangeOpen(grants, type, day, today, currentPeriod, now, zone);
+}
+
+export function cardEntryGrantOpen(
+  grants: CardUpdateGrant[] | undefined, type: CardType, habit: string, day: string, now: Date,
+  zone: string, frequency?: string,
+) {
+  const today = localClock(now, zone).day;
+  return activityRecordGrantOpen(grants, type, day, today,
+    cardPeriod(habit, day, frequency) === cardPeriod(habit, today, frequency), now);
+}
+
+export function commitmentOccurrence(
+  commitment: { id: string; start_date: string; frequency: string; schedule?: { slots?: number[] } },
+  day: string,
+) {
+  const start = String(commitment.start_date).slice(0, 10);
+  return scheduled(day, commitment.frequency, commitment.schedule) &&
+    (day >= start || cardPeriod(commitment.id, day, commitment.frequency) ===
+      cardPeriod(commitment.id, start, commitment.frequency));
 }
 
 export function cardLogOpen(

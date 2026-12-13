@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LIFE_CATALOG, dueIntakes, lifeConfig, lifeDeadline, lifeOpen, lifeResult, lifeScheduled,
+  LIFE_CATALOG, activityLocalTime, dueIntakes, lifeConfig, lifeDeadline, lifeOpen, lifeResult, lifeScheduled,
   type LifeData,
 } from '../lib/stelli-life.ts';
 import { dailyStreak, lifeStreak } from '../lib/stelli-streaks.ts';
 import { lifeAdditionOpen, lifeChangeMode } from '../lib/stelli-life-rollout.ts';
 import { lifeSummary } from '../lib/stelli-life-summary.ts';
+import { entryVersion, lifeEntryAccess, normalizeIntakeEntry, occurrenceVersion } from '../lib/stelli-life-entry.ts';
+import type { CardUpdateGrant } from '../lib/card-update-policy.ts';
 
 const zone = 'Asia/Taipei';
 const newConfig = (type: string, data: LifeData = {}) => lifeConfig(type, {
@@ -14,6 +16,11 @@ const newConfig = (type: string, data: LifeData = {}) => lifeConfig(type, {
   dueDay: 1, success: 'Track the configured activity', ...data,
 }, zone, null);
 const now = new Date('2026-12-06T20:00:00+08:00');
+
+test('older saved UTC timestamps open for editing in the activity time zone', () => {
+  assert.equal(activityLocalTime(undefined, '2026-12-13T21:30:00.000Z', zone), '2026-12-14T05:30');
+  assert.equal(activityLocalTime('2026-12-13T22:30', '2026-12-13T21:30:00.000Z', zone), '2026-12-13T22:30');
+});
 
 test('the StelliStat summary matches the selected period, counts achieved cards, and hides private labels', () => {
   const day = '2026-12-08';
@@ -95,6 +102,74 @@ test('required intakes are evaluated per item and time, with optional items excl
   assert.equal(lifeResult('iMeds', config, day, { doses: { '0:08:00': doses['0:08:00'] } }, now).achieved, false);
   assert.equal(lifeResult('iMeds', config, day, { doses }, now).achieved, true);
   assert.equal(lifeScheduled(config, '2026-12-07'), false);
+});
+
+test('an overnight sleep can be saved as a draft before waking and finalized against the bedtime date', () => {
+  const config = newConfig('iSleep', { startTime: '22:00', time: '05:30', tolerance: 30, target: 360 });
+  const day = '2026-12-13';
+  const input = { start: day + 'T22:30', end: '2026-12-14T05:30', minutes: 420 };
+  assert.throws(() => lifeResult('iSleep', config, day, input, new Date(day + 'T22:35:00+08:00')), /Save a draft/);
+  const wake = new Date('2026-12-14T06:00:00+08:00');
+  const card = { life_type: 'iSleep', start: day, ends: null, archived: false, pauses: [] };
+  assert.equal(lifeEntryAccess(card, day, config, undefined, [], wake, zone).editable, true);
+  const result = lifeResult('iSleep', config, day, input, wake);
+  assert.equal(result.achieved, true);
+  assert.equal(result.actualOn, '2026-12-14');
+  assert.equal(lifeResult('iSleep', config, '2026-12-14', input, wake).achieved, true);
+});
+
+test('taken optional-only intakes are completed in both new and already saved records', () => {
+  const day = '2026-12-06';
+  const config = newConfig('iMeds', { items: [{ name: 'As needed', days: [], times: [], required: false }] });
+  const doses = { '0:': { taken: true, time: day + 'T08:00' } };
+  const result = lifeResult('iMeds', config, day, { doses }, now);
+  assert.equal(result.achieved, true);
+  assert.equal(lifeResult('iMeds', config, day, { doses: { '0:': { taken: false } } }, now).achieved, false);
+  const entry = { id: 'dose', habit: 'card', period: day, status: 'confirmed', version: 1,
+    data: { ...result, achieved: false, summary: '0 of 0 required intakes', configDay: day, configRevision: 1 } };
+  const versions = [{ day, revision: 1, config }];
+  assert.equal(normalizeIntakeEntry('iMeds', versions, entry).data.summary, '1 optional intake taken');
+  assert.equal(normalizeIntakeEntry('iHerb', versions, entry).data.achieved, true);
+  assert.equal(normalizeIntakeEntry('iMeds', versions, { ...entry, status: 'draft' }).data.achieved, false);
+});
+
+test('every StelliLife template and a custom card can record achieved activity from before setup when unlocked', () => {
+  const day = '2026-12-06';
+  const start = '2026-12-10';
+  const today = new Date('2026-12-16T20:00:00+08:00');
+  const actualAt = day + 'T09:00';
+  const grant: CardUpdateGrant = { member_id: 'm', card_type: 'life', expires_at: null, until_submission: false };
+  const examples: Record<string, { config: LifeData; input: LifeData }> = {
+    meals: { config: { meals: ['Breakfast'] }, input: { meals: [{ name: 'Breakfast', eaten: true }] } },
+    sleep: { config: { startTime: '22:00', time: '06:00', tolerance: 15, target: 420 },
+      input: { start: '2026-12-05T22:00', end: day + 'T06:00', minutes: 480 } },
+    nap: { config: { optional: true, target: 20 }, input: { minutes: 25, done: true } },
+    intake: { config: { items: [{ name: 'Planned', days: [0], times: ['09:00'], required: true }] },
+      input: { doses: { '0:09:00': { taken: true, time: actualAt } } } },
+    fast: { config: { startTime: '20:00', time: '12:00', target: 960 },
+      input: { start: '2026-12-05T20:00', end: day + 'T12:00' } },
+    weight: { config: { time: '12:00', target: 60, maximum: 80 }, input: { actualAt, weight: 70 } },
+    lift: { config: { exercises: [{ name: 'Exercise' }] }, input: { actualAt, exercises: [{ name: 'Exercise', done: true }] } },
+    session: { config: { target: 20 }, input: { actualAt, activity: 'Exercise', minutes: 25, done: true } },
+    water: { config: { target: 500 }, input: { entries: [{ amount: 500 }] } },
+    calories: { config: { target: 1500 }, input: { entries: [{ amount: 1000 }], fullLog: true } },
+    goal: { config: { rule: 'done', time: '12:00' }, input: { done: true } },
+    avoid: { config: {}, input: { done: true } },
+  };
+  for (const [type, , cadence, tracker] of [...LIFE_CATALOG, ['custom', 'Custom', 'monthly', 'goal'] as const]) {
+    const example = examples[tracker];
+    const config = newConfig(type, { cadence, ...example.config });
+    const card = { life_type: type, start, ends: null, archived: false, pauses: [] };
+    const version = { day: start, revision: 1, config };
+    assert.equal(occurrenceVersion([version], day), version, type);
+    assert.equal(entryVersion([version], day), version, type);
+    assert.equal(lifeEntryAccess(card, day, config, undefined, [], today, zone).editable, false, type);
+    const access = lifeEntryAccess(card, day, config, undefined, [grant], today, zone);
+    assert.equal(access.editable, true, type);
+    assert.equal(access.scheduled, false, type);
+    assert.equal(lifeEntryAccess(card, '2026-12-17', config, undefined, [grant], today, zone).editable, false, type);
+    assert.equal(lifeResult(type, config, day, example.input, today).achieved, true, type);
+  }
 });
 
 test('aggregate targets are derived from actual rows and calories require a complete nonempty log', () => {

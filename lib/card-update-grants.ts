@@ -76,7 +76,7 @@ export async function changeCardGrants(actor: string, input: {
              expires_at=excluded.expires_at,until_submission=excluded.until_submission,granted_at=now(),
              record_access=excluded.record_access,history_from=excluded.history_from,history_through=excluded.history_through
            RETURNING member_id`,
-          [members, type, actor, mode, history ? 'range' : 'current', history?.from ?? null, history?.through ?? null],
+          [members, type, actor, mode, history ? 'range' : null, history?.from ?? null, history?.through ?? null],
         );
       for (const grant of result.rows)
         await audit(actor, mode === 'lock' ? 'cards.relock' : 'cards.unlock', grant.member_id,
