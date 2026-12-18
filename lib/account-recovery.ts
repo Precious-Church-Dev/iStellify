@@ -1,8 +1,13 @@
 import { query, transaction } from './db.mjs';
 import { audit, digest, HttpError, passwordHash, throttle, token } from './security';
+export function emailRecoveryAvailable() {
+  return Boolean(process.env.RESEND_API_KEY && process.env.MAIL_FROM &&
+    (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL));
+}
+
 export async function recoveryAction(data: any): Promise<Response | null> {
   if (data.action === 'requestReset') {
-    if (!process.env.RESEND_API_KEY || !process.env.MAIL_FROM)
+    if (!emailRecoveryAvailable())
       throw new HttpError(
         503,
         'Email recovery is not configured yet. Contact your administrator for a private activation/reset code.',

@@ -5,10 +5,12 @@ export async function GET() {
     await query('SELECT group_id FROM stelli_check_votes LIMIT 0');
     await query('SELECT record_access, history_from, history_through FROM card_update_grants LIMIT 0');
     await query('SELECT window_minutes FROM card_iblocks LIMIT 0');
+    const history = await query("SELECT 1 FROM settings WHERE key='stellifrag:historical-card-credit:v1'");
     return Response.json({ status: 'ok' }, { headers: {
       'X-iStellify-StelliCheck-Scope': 'assigned-group',
       'X-iStellify-History-Unlock': 'date-range',
       'X-iStellify-iBlock-Schedule': 'fixed-or-range',
+      'X-iStellify-StelliFrag-History': history.rows.length ? 'backfilled' : 'pending',
     } });
   } catch {
     return Response.json({ status: 'unavailable' }, { status: 503 });

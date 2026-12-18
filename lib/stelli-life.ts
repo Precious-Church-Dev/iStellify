@@ -209,6 +209,23 @@ export function activityLocalTime(local: unknown, instant: unknown, zone: string
   return day + 'T' + String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
 }
 
+export function recordedLifeOnTime(type: string, config: LifeConfig, day: string, values: LifeData) {
+  if (typeof values.onTime === 'boolean') return values.onTime;
+  if (trackerFor(type) === 'intake') {
+    const required = dueIntakes(config, day).filter((dose) => dose.required);
+    const doses = values.doses as Record<string, LifeData> | undefined;
+    return required.length ? required.every((dose) => {
+      const intake = doses?.[dose.key];
+      const time = activityLocalTime(intake?.time, intake?.takenAt, config.zone);
+      return intake?.taken === true && time.startsWith(day + 'T') && time.slice(11) <= dose.time;
+    }) : undefined;
+  }
+  if (!clockTime(config.time)) return undefined;
+  const actual = localInstant(activityLocalTime(values.actualLocal, values.actualAt, config.zone), config.zone);
+  const deadline = localInstant(lifeDeadline(config, day) + 'T' + config.time, config.zone);
+  return actual && deadline ? +actual <= +deadline + (config.tolerance ?? 0) * 60000 : undefined;
+}
+
 export function lifeResult(type: string, config: LifeConfig, day: string, input: LifeData, now: Date) {
   const tracker = trackerFor(type);
   const values: LifeData = { notes: text(input.notes, 4000) };
@@ -297,11 +314,6 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
     if (!Object.keys(doses).length) throw Error('Record at least one scheduled or optional intake.');
     values.doses = doses;
     ({ achieved, summary } = intakeOutcome(due, doses));
-    const required = due.filter((dose) => dose.required);
-    if (required.length) onTime = required.every((dose) => {
-      const taken = doses[dose.key];
-      return taken?.taken === true && typeof taken.time === 'string' && taken.time.slice(11) <= dose.time;
-    });
   } else if (tracker === 'weight') {
     const unit = input.weightUnit === 'lb' ? 'lb' : 'kg';
     const weight = number(input.weight);
@@ -348,11 +360,8 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
       throw Error('Record an activity time within the selected period.');
     values.actualAt = actualAt.toISOString();
     values.actualLocal = typeof input.actualAt === 'string' ? input.actualAt : undefined;
-    if (onTime === undefined && clockTime(config.time)) {
-      const deadline = localInstant(lifeDeadline(config, day) + 'T' + config.time, config.zone);
-      if (deadline) onTime = +actualAt <= +deadline + (config.tolerance ?? 0) * 60000;
-    }
   }
+  onTime ??= recordedLifeOnTime(type, config, day, values);
   if (onTime !== undefined) values.onTime = onTime;
   return { achieved, values, summary, actualOn };
 }

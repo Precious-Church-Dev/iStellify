@@ -1,5 +1,6 @@
 import { currentUser } from '@/lib/security';
 import { query } from '@/lib/db.mjs';
+import { emailRecoveryAvailable } from '@/lib/account-recovery';
 import Login from '@/components/Login';
 import Workspace from '@/components/Workspace';
 import ChangeTemporaryPassword from '@/components/ChangeTemporaryPassword';
@@ -11,12 +12,13 @@ export default async function Page({
 }) {
   try {
     const params = await searchParams;
-    if (params.reset) return <Login needsSetup={false} />;
+    const emailRecovery = emailRecoveryAvailable();
+    if (params.reset) return <Login needsSetup={false} emailRecovery={emailRecovery} />;
     const user = await currentUser();
     if (user?.password_change_required) return <ChangeTemporaryPassword pcm={user.pcm} />;
     if (user) return <Workspace />;
     const r = await query('SELECT id FROM members LIMIT 1');
-    return <Login needsSetup={!r.rows.length} />;
+    return <Login needsSetup={!r.rows.length} emailRecovery={emailRecovery} />;
   } catch {
     return (
       <main className="connection-screen">
