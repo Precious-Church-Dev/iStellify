@@ -2,6 +2,7 @@ import { migrate, database, query, transaction } from '../lib/db.mjs';
 import { submissionStars } from '../lib/card-blocks.ts';
 import { FCG_CARE_CODE_PATTERN, SERVANT_VERIFIED_CARDS } from '../lib/prd223.ts';
 import { lifeResetKey } from '../lib/stelli-life-rollout.ts';
+import { backfillStelliFrag, syncBackfillTotal } from './backfill-stellifrag.mjs';
 
 await migrate();
 await transaction(async (db) => {
@@ -34,6 +35,7 @@ await query(
      )`,
   [SERVANT_VERIFIED_CARDS, FCG_CARE_CODE_PATTERN],
 );
+await backfillStelliFrag(query, transaction);
 const { rows: affected } = await query(`
   SELECT m.id FROM members m
   WHERE m.stellar_fragments <>
@@ -44,7 +46,8 @@ const { rows: affected } = await query(`
       WHERE l.member_id=m.id AND NOT EXISTS (
         SELECT 1 FROM commitments c WHERE c.id=l.habit AND c.member_id=l.member_id AND c.life_type IS NOT NULL
       ) AND (
-        (l.status<>'draft' AND f.log_id IS NULL) OR (l.status='draft' AND f.log_id IS NOT NULL)
+        (l.status<>'draft' AND NOT l.removed AND f.log_id IS NULL)
+        OR ((l.status='draft' OR l.removed) AND f.log_id IS NOT NULL)
       )
     )
 `);
@@ -52,13 +55,13 @@ for (const { id } of affected) {
   await transaction(async (db) => {
     await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [id]);
     await db.query(
-      "DELETE FROM fragment_credits WHERE member_id=$1 AND log_id IN (SELECT id FROM logs WHERE member_id=$1 AND status='draft')",
+      "DELETE FROM fragment_credits WHERE member_id=$1 AND log_id IN (SELECT id FROM logs WHERE member_id=$1 AND (status='draft' OR removed))",
       [id],
     );
     const { rows: missing } = await db.query(`
       SELECT l.id,l.habit,l.data FROM logs l
       LEFT JOIN fragment_credits f ON f.log_id=l.id
-      WHERE l.member_id=$1 AND l.status<>'draft' AND f.log_id IS NULL AND NOT EXISTS (
+      WHERE l.member_id=$1 AND l.status<>'draft' AND NOT l.removed AND f.log_id IS NULL AND NOT EXISTS (
         SELECT 1 FROM commitments c WHERE c.id=l.habit AND c.member_id=l.member_id AND c.life_type IS NOT NULL
       )
     `, [id]);
@@ -68,10 +71,7 @@ for (const { id } of affected) {
         [log.id, id, submissionStars(log.habit, log.data)],
       );
     }
-    await db.query(
-      'UPDATE members SET stellar_fragments=COALESCE((SELECT sum(points) FROM fragment_credits WHERE member_id=$1),0)+COALESCE((SELECT sum(delta) FROM fragment_events WHERE member_id=$1),0) WHERE id=$1',
-      [id],
-    );
+    await syncBackfillTotal(db, id);
   });
 }
 console.log('Database schema ready.');

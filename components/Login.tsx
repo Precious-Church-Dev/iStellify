@@ -4,7 +4,7 @@ import { ArrowRight, LockKeyhole, ShieldCheck, Star } from 'lucide-react';
 import Mascot from './Mascot';
 import Brand from './Brand';
 import { IDLE_TIMEOUT_MINUTES } from '@/lib/session-policy';
-export default function Login({ needsSetup }: { needsSetup: boolean }) {
+export default function Login({ needsSetup, emailRecovery }: { needsSetup: boolean; emailRecovery: boolean }) {
   const [mode, setMode] = useState(needsSetup ? 'setup' : 'login'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -45,6 +45,10 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
         }),
       });
       const b = await r.json();
+      if (mode === 'requestReset' && r.status === 503) {
+        setMode('resetPassword');
+        return;
+      }
       if (!r.ok) throw new Error(b.error);
       if (mode === 'login') {
         sessionStorage.setItem('istelli-greeting-pending', 'yes');
@@ -107,7 +111,9 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
             {mode === 'requestReset'
               ? 'Enter your registered email or Church Number. A reset link will be sent to the registered email.'
               : mode === 'resetPassword'
-                ? 'Use a unique password of at least 12 characters.'
+                ? resetToken
+                  ? 'Use a unique password of at least 12 characters.'
+                  : 'Ask your administrator for a private reset code, then choose a new password.'
                 : mode === 'setup'
                   ? 'Create the first administrator using the setup key in your Render environment.'
                   : mode === 'activate'
@@ -178,7 +184,7 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
                 className="text-button reset-link"
                 type="button"
                 onClick={() => {
-                  setMode('requestReset');
+                  setMode(emailRecovery ? 'requestReset' : 'resetPassword');
                   setError('');
                 }}
               >
@@ -210,11 +216,12 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
               <ArrowRight size={17} />
             </button>
           </form>
-          {mode === 'requestReset' && <button type="button" className="text-button"
-            onClick={() => { setError(''); setNotice(''); setMode('resetPassword'); }}>
-            Enter a private reset code
-          </button>}
-          {!needsSetup && (
+          <div className="inline-actions">
+            {mode === 'requestReset' && <button type="button" className="text-button"
+              onClick={() => { setError(''); setNotice(''); setMode('resetPassword'); }}>
+              Enter a private reset code
+            </button>}
+            {!needsSetup && (
             <button
               className="text-button"
               onClick={() => {
@@ -225,9 +232,10 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
             >
               {mode === 'login'
                 ? 'First time here? Activate your account'
-                : 'Already activated? Sign in'}
+                : 'Back to sign in'}
             </button>
-          )}
+            )}
+          </div>
           <div className="privacy-note">
             <ShieldCheck size={19} />
             <span>
