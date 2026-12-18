@@ -86,7 +86,7 @@ export default function StelliPath({
               <span className="stellipath-code">{member.churchNumber}</span>
               <strong>{member.nickname}</strong>
               <p className="stellipath-fragments">
-                <span>Stellar Fragments Earned:</span>{' '}
+                <span>StelliFrag earned</span>{' '}
                 <b>{member.stellarFragments.toLocaleString('en-US')}</b>
               </p>
               {!walker && onProfile && (

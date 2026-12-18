@@ -22,9 +22,8 @@ test('card grants are type-specific, expire at the specified instant, and preser
   assert.equal(cardChangeOpen(grants, 'light', weekday, zone), false);
   assert.equal(cardChangeOpen(grants, 'life', weekday, zone), true);
   assert.equal(cardChangeOpen([], 'life', new Date('2027-01-03T05:00:00Z'), zone), true);
-  assert.equal(cardLogOpen([], 'light', 'iRead', '2027-01-06', weekday, zone, false), true);
-  assert.equal(cardLogOpen([], 'light', 'iRead', '2027-01-06', weekday, zone, true), false);
-  assert.equal(cardLogOpen(grants, 'life', 'custom', '2027-01-07', weekday, zone, false), false);
+  assert.equal(cardLogOpen([], 'light', 'iRead', '2027-01-06', weekday, zone), true);
+  assert.equal(cardLogOpen(grants, 'life', 'custom', '2027-01-07', weekday, zone), false);
 });
 
 test('the attachment list reads historical singleton records and honors an explicitly cleared list', () => {
@@ -87,12 +86,12 @@ test('historical daily record access is inclusive, date-scoped and independent o
     ...current, record_access: 'range', history_from: '2026-12-12', history_through: '2027-01-02',
   };
   assert.equal(cardChangeOpen([current], 'light', weekday, zone), true);
-  assert.equal(cardLogOpen([current], 'light', 'iRead', '2027-01-02', weekday, zone, true), true);
-  assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-12', weekday, zone, true), true);
+  assert.equal(cardLogOpen([current], 'light', 'iRead', '2027-01-02', weekday, zone), true);
+  assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-12', weekday, zone), true);
   assert.equal(cardEntryChangeOpen([range], 'light', 'iRead', '2027-01-02', weekday, zone), true);
   assert.equal(cardEntryChangeOpen([range], 'light', 'iRead', '2027-01-03', weekday, zone), false);
-  assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-11', weekday, zone, false), false);
-  assert.equal(cardLogOpen([range], 'light', 'iRead', '2027-01-21', weekday, zone, false), false);
+  assert.equal(cardLogOpen([range], 'light', 'iRead', '2026-12-11', weekday, zone), false);
+  assert.equal(cardLogOpen([range], 'light', 'iRead', '2027-01-21', weekday, zone), false);
   assert.equal(cardEntryChangeOpen([current], 'light', 'iShare', '2027-01-01', weekday, zone), true);
   assert.equal(cardEntryChangeOpen([{ ...current, record_access: null }], 'light', 'iRead', '2026-12-01', weekday, zone), true);
   const expired = { ...range, expires_at: weekday.toISOString() };
@@ -106,10 +105,8 @@ test('every StelliLight card can backfill or correct an older occurrence with it
   const now = new Date('2027-01-20T02:00:00Z');
   const grant: CardUpdateGrant = { member_id: 'm', card_type: 'light', expires_at: null, until_submission: false };
   for (const habit of Object.keys(LIGHT_SCHEDULE)) {
-    for (const finalized of [false, true]) {
-      assert.equal(cardLogOpen([], 'light', habit, '2026-12-13', now, 'Asia/Manila', finalized), false, habit);
-      assert.equal(cardLogOpen([grant], 'light', habit, '2026-12-13', now, 'Asia/Manila', finalized), true, habit);
-      assert.equal(cardLogOpen([grant], 'light', habit, '2027-01-21', now, 'Asia/Manila', finalized), false, habit);
-    }
+    assert.equal(cardLogOpen([], 'light', habit, '2026-12-13', now, 'Asia/Manila'), false, habit);
+    assert.equal(cardLogOpen([grant], 'light', habit, '2026-12-13', now, 'Asia/Manila'), true, habit);
+    assert.equal(cardLogOpen([grant], 'light', habit, '2027-01-21', now, 'Asia/Manila'), false, habit);
   }
 });

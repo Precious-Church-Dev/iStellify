@@ -11,6 +11,7 @@ import { FLEXIBLE_PHYSICAL_CARDS, REQUIRED_SERVANT_REVIEWS, SERVANT_VERIFIED_CAR
 import Profile from './Profile';
 import RosterGenderImport from './RosterGenderImport';
 import UploadSettings from './UploadSettings';
+import StelliFragBoard from './StelliFragBoard';
 import CommitmentForm from './CommitmentForm';
 import StelliLife, { StreakCelebration } from './StelliLife';
 import LifeAdmin from './LifeAdmin';
@@ -179,6 +180,7 @@ export default function Workspace() {
     [error, setError] = useState(''),
     [menu, setMenu] = useState(false),
     [adminTab, setAdminTab] = useState('members'),
+    [passwordForm, setPasswordForm] = useState(0),
     [preview, setPreview] = useState<any>(null),
     [activation, setActivation] = useState<any>(null),
     [theme, setTheme] = useState('light'),
@@ -999,6 +1001,23 @@ export default function Workspace() {
             <div className="settings-grid">
               <Profile state={s} act={act} refresh={refresh} />
               <section className="panel">
+                <h2>Change password</h2>
+                <SimpleForm key={passwordForm} label="Change password" onSubmit={async (values) => {
+                  const response = await fetch('/api/auth', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'changePassword', ...values }),
+                  });
+                  const result = await response.json();
+                  if (!response.ok) throw new Error(result.error);
+                  setPasswordForm((value) => value + 1);
+                  setToast(result.message);
+                }}>
+                  <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required maxLength={128} /></label>
+                  <label>New password<input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} /></label>
+                </SimpleForm>
+              </section>
+              <section className="panel">
                 <h2>Make yourself comfortable</h2>
                 <p className="muted">Choose the appearance that works for you.</p>
                 <button className="button secondary" onClick={toggleTheme}>
@@ -1037,6 +1056,7 @@ export default function Workspace() {
                   'uploads',
                   'questions',
                   'life',
+                  'fragboard',
                   'groups',
                   'guardians',
                   'exceptions',
@@ -1051,10 +1071,12 @@ export default function Workspace() {
                       ? 'Roster import'
                       : t === 'uploads'
                         ? 'Upload destinations'
-                        : t === 'life' ? 'StelliLife policy' : t[0].toUpperCase() + t.slice(1)}
+                        : t === 'life' ? 'StelliLife policy'
+                          : t === 'fragboard' ? 'StelliFragBoard' : t[0].toUpperCase() + t.slice(1)}
                   </button>
                 ))}
               </div>
+              {adminTab === 'fragboard' && <StelliFragBoard members={s.admin.fragBoard ?? []} />}
               {adminTab === 'questions' && s.admin && (
                 <section className="panel">
                   <h2>Publish card questions</h2>
@@ -1249,6 +1271,7 @@ export default function Workspace() {
                             <td>
                               <button
                                 className="text-button"
+                                disabled={!m.active}
                                 onClick={async () => {
                                   try {
                                     const r = await act({ action: 'reset', id: m.id });
@@ -1258,7 +1281,7 @@ export default function Workspace() {
                                   }
                                 }}
                               >
-                                Issue activation code
+                                {m.activated ? 'Reset password' : 'Issue activation code'}
                               </button>
                             </td>
                           </tr>
@@ -1762,9 +1785,9 @@ export default function Workspace() {
             className="modal compact"
             role="dialog"
             aria-modal="true"
-            aria-label="Account activation code"
+            aria-label={activation.purpose === 'reset' ? 'Account password reset code' : 'Account activation code'}
           >
-            <h2>Private activation code</h2>
+            <h2>{activation.purpose === 'reset' ? 'Private password reset code' : 'Private activation code'}</h2>
             <p>
               For {activation.pcm}. Deliver this directly to the member. It expires in 24 hours and
               works only once.
@@ -1772,7 +1795,7 @@ export default function Workspace() {
             <textarea
               readOnly
               value={activation.activationToken}
-              aria-label="Activation code"
+              aria-label={activation.purpose === 'reset' ? 'Password reset code' : 'Activation code'}
               onFocus={(e) => e.target.select()}
             />
             <button className="button primary" onClick={() => setActivation(null)}>

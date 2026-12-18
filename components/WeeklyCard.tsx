@@ -18,10 +18,11 @@ import CardAttachment from './CardAttachment';
 import { acceptsAttachment } from '@/lib/upload-destinations';
 import {
   cardIBlock,
+  completionInIBlock,
   displayBlockTime,
+  displayIBlock,
   logIBlock,
   readIBlock,
-  submissionStars,
   wasOnTime,
 } from '@/lib/card-blocks';
 
@@ -140,7 +141,7 @@ export default function WeeklyCard({
     ((!commitment || commitmentOccurrence(commitment, day) ||
       cardEntryGrantOpen(state.cardGrants, 'life', habit, day, clock, state.timezone, frequency)) &&
       cardLogOpen(state.cardGrants, commitment ? 'life' : 'light', habit, day, clock,
-        state.timezone, Boolean(existing(day) && existing(day).status !== 'draft'), frequency)));
+        state.timezone, frequency)));
   const update = (day: string, k: string, v: any) => {
     setDrafts((d) => ({ ...d, [day]: { ...values(day), [k]: v } }));
     setSelected(day);
@@ -196,12 +197,16 @@ export default function WeeklyCard({
       if (!draft) {
         if (!fragments(habit, d)) throw Error('Select at least one completed iAct.');
         if (!block) throw Error('Save your iBlock schedule before submitting.');
-        if (!readIBlock(d.duration, block.plannedTime) || typeof d.completedOnTime !== 'boolean')
+        if (!readIBlock(d.duration, block.plannedTime)) throw Error('Enter actual minutes.');
+        if (block.windowMinutes && completionInIBlock(block, d.actualCompletionTime) === undefined)
+          throw Error('Enter the actual completion time.');
+        if (!block.windowMinutes && typeof d.completedOnTime !== 'boolean')
           throw Error('Enter actual minutes and answer Yes or No for timing.');
       }
       if (block) {
         d.plannedTime = block.plannedTime;
         d.plannedDuration = block.duration;
+        d.plannedWindowMinutes = block.windowMinutes ?? null;
       }
       await act({
         action: 'log',
@@ -213,7 +218,7 @@ export default function WeeklyCard({
         data: d,
         draft,
       });
-      setNotice(draft ? 'Draft saved.' : 'Submission saved. Stellar Fragments updated.');
+      setNotice(draft ? 'Draft saved.' : 'Submission saved. StelliFrag updated.');
       setDrafts({});
       setHistory({ url: historyUrl, logs: await loadHistory(historyUrl) });
       onSaved();
@@ -223,8 +228,12 @@ export default function WeeklyCard({
       setBusy(false);
     }
   }
-  const timingText = (data: Record<string, unknown>) => {
-    const onTime = wasOnTime(data);
+  const dayOnTime = (day: string) => {
+    const block = blockFor(day);
+    const data = values(day);
+    return block?.windowMinutes ? completionInIBlock(block, data.actualCompletionTime) : wasOnTime(data);
+  };
+  const timingText = (onTime: boolean | undefined) => {
     return onTime === undefined ? '' : onTime ? 'Yes' : 'No';
   };
   function report() {
@@ -237,7 +246,7 @@ export default function WeeklyCard({
         existing(day)?.status || (day < state.today ? 'No Submission / Absent' : 'Pending'),
         ...labels.map((l) => (checked(day, l) ? 1 : 0)),
         existing(day)?.data.duration ?? '',
-        timingText(existing(day)?.data || {}),
+        timingText(wasOnTime(existing(day)?.data || {})),
       ]),
     ];
     const csv = rows
@@ -261,7 +270,7 @@ export default function WeeklyCard({
   }
   const total = days.reduce((sum, day) => {
     const log = existing(day);
-    return sum + (log && log.status !== 'draft' ? submissionStars(habit, log.data) : 0);
+    return sum + (log?.frag_points ?? 0);
   }, 0);
   const active = values(selected),
     editable = open(selected);
@@ -383,7 +392,7 @@ export default function WeeklyCard({
               </tbody>
             </table>
             <div className="fragment-banner">
-              ✦ Earned Stellar Fragments: <strong>{total} pts</strong>
+              ✦ StelliFrag earned <strong>{total}</strong>
             </div>
           </div>
         </div>
@@ -393,22 +402,30 @@ export default function WeeklyCard({
           </aside>
           <div>
             <div className="weekly-table-wrap">
-              <table className="weekly-matrix">
+              <table className={'weekly-matrix' + (days.some((day) => blockFor(day)?.windowMinutes) ? ' has-time-range' : '')}>
                 <tbody>
                   <tr>
-                    <th>iBlock B · On time?</th>
+                    <th>iBlock B · Completion timing</th>
                     {days.map((day) => {
                       const block = blockFor(day);
                       const plannedTime = block && displayBlockTime(block.plannedTime);
+                      const result = dayOnTime(day);
                       return (
                         <td key={day}>
-                          <select
+                          {block?.windowMinutes ? <>
+                            <input aria-label={'Actual completion time ' + day} type="time"
+                              value={values(day).actualCompletionTime || ''} disabled={!open(day)}
+                              onChange={(e) => update(day, 'actualCompletionTime', e.target.value)} />
+                            <small>{displayIBlock(block)}{result === undefined ? '' :
+                              result ? ' · On time' : ' · Outside the window'}</small>
+                          </> : <>
+                            <select
                             aria-label={
                               plannedTime
                                 ? 'Did you start at ' + plannedTime + ' on ' + day + '?'
                                 : 'On time for ' + day
                             }
-                            value={timingText(values(day))}
+                            value={timingText(result)}
                             disabled={!open(day) || !block}
                             onChange={(e) =>
                               update(
@@ -422,11 +439,12 @@ export default function WeeklyCard({
                             <option>Yes</option>
                             <option>No</option>
                           </select>
-                          {plannedTime && <small>{plannedTime}</small>}
+                            {plannedTime && <small>{plannedTime}</small>}
+                          </>}
                         </td>
                       );
                     })}
-                    <td>{days.filter((day) => wasOnTime(values(day)) === true).length}</td>
+                    <td>{days.filter((day) => dayOnTime(day) === true).length}</td>
                   </tr>
                   <tr>
                     <th>iBlock A · Actual minutes</th>
@@ -524,13 +542,13 @@ export default function WeeklyCard({
           <button className="button secondary" onClick={() => setUnlock(!unlock)}>
             Request Unlock
           </button>
-          <button
+          {(!existing(selected) || existing(selected).status === 'draft') && <button
             className="button secondary"
             disabled={busy || uploading || !editable}
             onClick={() => submit(true)}
           >
             Save draft
-          </button>
+          </button>}
           <button
             className="button primary"
             disabled={busy || uploading || !editable}

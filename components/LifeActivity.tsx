@@ -64,8 +64,9 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
       close();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  const needsActual = ['weight', 'lift', 'session'].includes(tracker) || tracker === 'goal';
   const interval = tracker === 'sleep' || tracker === 'fast' || (tracker === 'nap' && napInterval);
+  const requiresActual = ['weight', 'lift', 'session'].includes(tracker) || (tracker === 'goal' && config.rule !== 'done');
+  const needsActual = !interval && (requiresActual || tracker === 'goal' || (Boolean(config.time) && tracker !== 'intake'));
   return <div className="modal-backdrop" onClick={close}>
     <section className="modal standard-stellicard" role="dialog" aria-modal="true" aria-labelledby="life-log-title"
       onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Escape') close(); }}>
@@ -75,7 +76,7 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
       </header>
       <p>{config.success}</p>
       <p className="fine-print">
-        {config.cadence === 'daily' ? config.time && (tracker === 'sleep' ? 'Planned wake time ' : 'Planned time ') + config.time + ' · ' : 'Due ' + lifeDeadline(config, day) + ' at ' + config.time + ' · '}
+        {config.cadence === 'daily' ? config.time && (tracker === 'sleep' ? 'Planned wake time ' : 'Planned time ') + config.time + ' · ' : 'Timing target ' + lifeDeadline(config, day) + ' at ' + config.time + ' · '}
         {config.startTime && (tracker === 'sleep' ? 'Planned bedtime ' : 'Planned start ') + config.startTime + ' · '}{config.zone}
       </p>
       {guides.length > 0 && <div className="inline-actions" aria-label="StelliCoach guides">
@@ -86,7 +87,7 @@ export default function LifeActivity({ type, card, day, config, entry, editable,
       <form onSubmit={submit}>
         <fieldset disabled={!editable || busy}>
           {needsActual && <label>Actual date and time ({config.zone})<input type="datetime-local" name="actualAt"
-            required={tracker !== 'goal' || config.rule !== 'done'}
+            required={requiresActual}
             defaultValue={activityLocalTime(values.actualLocal, values.actualAt, config.zone)} /></label>}
           {tracker === 'nap' && <label className="check-card"><input type="checkbox" checked={napInterval}
             onChange={(e) => setNapInterval(e.target.checked)} />Record start and end times</label>}

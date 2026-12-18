@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cardIBlock,
+  completionInIBlock,
   displayBlockTime,
+  displayIBlock,
   fixedIBlock,
+  iBlockCompletionDay,
   iBlockWindowOpen,
+  logIBlock,
   readIBlock,
   submissionStars,
   wasOnTime,
@@ -18,6 +22,23 @@ test('iBlock unlocks on Sunday from 1 PM until 3 PM in the member time zone', ()
   assert.equal(iBlockWindowOpen(new Date('2026-11-29T07:00:00Z'), 'Asia/Manila'), false);
   assert.equal(iBlockWindowOpen(new Date('2026-11-30T05:00:00Z'), 'Asia/Manila'), false);
   assert.equal(iBlockWindowOpen(new Date('2026-11-29T05:00:00Z'), 'UTC'), false);
+});
+
+test('iBlock completion ranges include both endpoints and end on the planned day', () => {
+  const block = readIBlock(15, '07:00', 240)!;
+  assert.equal(displayIBlock(block), '7:00 AM–11:00 AM');
+  assert.equal(completionInIBlock(block, '06:59'), false);
+  assert.equal(completionInIBlock(block, '07:00'), true);
+  assert.equal(completionInIBlock(block, '11:00'), true);
+  assert.equal(completionInIBlock(block, '11:01'), false);
+  assert.equal(completionInIBlock(block, '11:75'), undefined);
+  assert.equal(readIBlock(15, '22:00', 120), null);
+  assert.equal(readIBlock(15, '22:00', 119)?.windowMinutes, 119);
+  assert.equal(readIBlock(15, '07:00', 0), null);
+  assert.deepEqual(logIBlock({ plannedDuration: 15, plannedTime: '07:00', plannedWindowMinutes: 240 }), block);
+  assert.equal(iBlockCompletionDay('iPray', '2026-12-12', block), '2026-12-12');
+  assert.equal(iBlockCompletionDay('iTithes', '2026-12-13', { ...block, plannedDay: 'Saturday' }), '2026-12-12');
+  assert.equal(iBlockCompletionDay('iTithes', '2026-12-12', { ...block, plannedDay: 'Sunday' }), '2026-12-13');
 });
 
 test('iBlock schedules carry over while prior weeks keep their target', () => {
@@ -68,7 +89,8 @@ test('additional distinct actions earn stars on completed cards', () => {
     3,
   );
   assert.equal(submissionStars('iNote', { notes: 'Notes', extraActions: 'Made a diagram' }), 2);
-  assert.equal(submissionStars('iPraise', { attendance: 'Absent', extraActions: 'practice' }), 0);
+  assert.equal(submissionStars('iPray', { morning: true, evening: true, completedOnTime: true }), 3);
+  assert.equal(submissionStars('iPraise', { attendance: 'Absent', extraActions: 'practice', completedOnTime: true }), 0);
 });
 
 test('upload destinations accept Google Drive folder links only', () => {

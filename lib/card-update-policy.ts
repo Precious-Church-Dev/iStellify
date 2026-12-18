@@ -74,8 +74,8 @@ export function commitmentOccurrence(
 
 export function cardLogOpen(
   grants: CardUpdateGrant[] | undefined, type: CardType, habit: string, day: string, now: Date,
-  zone: string, finalized: boolean, frequency?: string,
+  zone: string, frequency?: string,
 ) {
   return cardEntryChangeOpen(grants, type, habit, day, now, zone, frequency) ||
-    (day <= localClock(now, zone).day && !finalized && memberSubmissionOpen(habit, day, now, zone, frequency));
+    (day <= localClock(now, zone).day && memberSubmissionOpen(habit, day, now, zone, frequency));
 }

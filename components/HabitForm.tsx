@@ -8,8 +8,11 @@ import { cardPeriod, hasTemporaryLightAccess } from '@/lib/cards';
 import {
   cardIBlock,
   cardWasAbsent,
+  completionInIBlock,
   displayBlockTime,
+  displayIBlock,
   fixedIBlock,
+  iBlockCompletionDay,
   logIBlock,
   readIBlock,
   timingQuestion,
@@ -91,8 +94,7 @@ export default function HabitForm({
     existing.status === 'flagged';
   const editable =
     titheCorrection ||
-    cardLogOpen(state.cardGrants, 'light', habit, date, clock, state.timezone,
-      Boolean(existing && existing.status !== 'draft')) ||
+    cardLogOpen(state.cardGrants, 'light', habit, date, clock, state.timezone) ||
     state.unlocks.some(
       (r: any) =>
         r.member_id === subject &&
@@ -109,6 +111,8 @@ export default function HabitForm({
       cardIBlock(state.iBlocks || [], habit, date) ??
       cardIBlock(state.iBlocks || [], habit, state.today));
   const completionQuestion = timingQuestion(habit, attendance);
+  const [actualCompletionTime, setActualCompletionTime] = useState(existing?.data?.actualCompletionTime || '');
+  const completionResult = block && completionInIBlock(block, actualCompletionTime);
   const canAttach = acceptsAttachment(habit) &&
     (!['iNote', 'iSpeak'].includes(habit) || Boolean(attachmentRequirement(habit, { noteMode, answerMode })));
   const requiredUpload = attachmentRequirement(habit, { noteMode, answerMode, method });
@@ -138,6 +142,7 @@ export default function HabitForm({
     if (block) {
       data.plannedTime = block.plannedTime;
       data.plannedDuration = block.duration;
+      data.plannedWindowMinutes = block.windowMinutes ?? null;
     }
     if (canAttach) data.attachmentIds = attachments;
     if (habit === 'iNote') {
@@ -166,10 +171,10 @@ export default function HabitForm({
             throw Error('Answer Yes or No for ' + habit + ' timing.');
         } else {
           if (!block) throw Error('Save your iBlock schedule before submitting.');
-          if (
-            !readIBlock(data.duration, block.plannedTime) ||
-            typeof data.completedOnTime !== 'boolean'
-          )
+          if (!readIBlock(data.duration, block.plannedTime)) throw Error('Enter actual minutes.');
+          if (block.windowMinutes && completionInIBlock(block, data.actualCompletionTime) === undefined)
+            throw Error('Enter the actual completion time.');
+          if (!block.windowMinutes && typeof data.completedOnTime !== 'boolean')
             throw Error('Enter actual minutes and answer Yes or No for timing.');
         }
       }
@@ -639,7 +644,14 @@ export default function HabitForm({
                       />
                     </label>
                   )}
-                  <label>
+                  {block?.windowMinutes ? <label>
+                    iBlock B · Actual completion time
+                    <input name="actualCompletionTime" type="time" value={actualCompletionTime}
+                      onChange={(event) => setActualCompletionTime(event.target.value)} />
+                    <small>{d.actualCompletionDate || iBlockCompletionDay(habit, date, block)} · {state.timezone}
+                      {' · '}{displayIBlock(block)}{completionResult === undefined ? '' :
+                        completionResult ? ' · On time' : ' · Outside the window'}</small>
+                  </label> : <label>
                     {completionQuestion
                       ? 'iBlock B · ' + completionQuestion
                       : block
@@ -655,7 +667,7 @@ export default function HabitForm({
                       <option value="yes">Yes</option>
                       <option value="no">No</option>
                     </select>
-                  </label>
+                  </label>}
                 </div>}
                 {habit === 'iPraise' && attendance !== 'Absent' && onTime === 'no' && (
                   <label>Reason for joining late
@@ -677,7 +689,7 @@ export default function HabitForm({
                   </p>
                 )}
                 <div className="modal-actions">
-                  {!titheCorrection && <button
+                  {!titheCorrection && (!existing || existing.status === 'draft') && <button
                     className="button secondary"
                     type="submit"
                     value="draft"

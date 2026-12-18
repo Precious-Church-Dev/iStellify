@@ -367,12 +367,8 @@ export async function v21Action(
         )[0];
     if (!allHabits.includes(habit) && !c) deny('Habit not found.', 404);
     const period = cardPeriod(habit, day, c?.frequency);
-    const entry = (await rows(
-      'SELECT status FROM logs WHERE member_id=$1 AND habit=$2 AND period=$3 AND NOT removed',
-      [subject.id, habit, period],
-    ))[0];
     if (cardLogOpen(await activeCardGrants(subject.id), c ? 'life' : 'light', habit, day, new Date(),
-      zone, Boolean(entry && entry.status !== 'draft'), c?.frequency))
+      zone, c?.frequency))
       deny('This card is already editable.');
     const active = await rows(
       "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND (status='pending' OR (status='approved' AND expires_at>now()))",

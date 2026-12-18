@@ -184,9 +184,8 @@ export function lifeOpen(config: LifeConfig, day: string, now: Date, grace: { da
   if (day > clock.day) return false;
   const deadline = lifeDeadline(config, day);
   if (config.cadence === 'daily') return clock.day <= addDays(deadline, grace.dailyDays ?? 0);
-  const endMinute = Number(config.time.slice(0, 2)) * 60 + Number(config.time.slice(3));
   const dayDelta = (Date.parse(clock.day) - Date.parse(deadline)) / 86400000;
-  return dayDelta * 1440 + clock.minutes < endMinute + (grace.periodMinutes ?? 0);
+  return dayDelta * 1440 + clock.minutes < 1440 + (grace.periodMinutes ?? 0);
 }
 
 export function localInstant(value: unknown, zone: string) {
@@ -218,6 +217,7 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
   let actualOn = day;
   let actualAt = input.actualAt ? localInstant(input.actualAt, config.zone) : null;
   let overnightSleep = false;
+  let onTime: boolean | undefined;
   if ((input.actualAt && !actualAt) || (actualAt && actualAt > now))
     throw Error('Enter a valid activity time that has already occurred.');
   const number = (raw: unknown, integer = false) => {
@@ -240,16 +240,16 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
     const plannedStart = localInstant(plannedStartDay + 'T' + config.startTime, config.zone);
     const plannedEnd = localInstant(endDay + 'T' + config.time, config.zone);
     const tolerance = config.tolerance;
-    const onTime = tolerance !== null && plannedStart && plannedEnd
+    const intervalOnTime = tolerance !== null && plannedStart && plannedEnd
       ? Math.max(Math.abs(+start - +plannedStart), Math.abs(+end - +plannedEnd)) <= tolerance * 60000
       : null;
+    onTime = intervalOnTime ?? undefined;
     const endedEarly = input.endedEarly === true;
     Object.assign(values, { start: input.start, end: input.end, startAt: start.toISOString(),
-      endAt: end.toISOString(), minutes, onTime, endedEarly });
+      endAt: end.toISOString(), minutes, endedEarly });
     actualAt = end;
-    achieved = minutes >= (config.target ?? 0) && !endedEarly &&
-      (tracker !== 'sleep' || onTime === true);
-    summary = minutes + ' minutes' + (onTime === null ? '' : onTime ? ' · Within planned timing' : ' · Outside planned timing');
+    achieved = minutes >= (config.target ?? 0) && !endedEarly;
+    summary = minutes + ' minutes' + (intervalOnTime === null ? '' : intervalOnTime ? ' · Within planned timing' : ' · Outside planned timing');
   } else if (tracker === 'nap' || tracker === 'session') {
     const minutes = number(input.minutes, true);
     const activity = text(input.activity, 180);
@@ -297,6 +297,11 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
     if (!Object.keys(doses).length) throw Error('Record at least one scheduled or optional intake.');
     values.doses = doses;
     ({ achieved, summary } = intakeOutcome(due, doses));
+    const required = due.filter((dose) => dose.required);
+    if (required.length) onTime = required.every((dose) => {
+      const taken = doses[dose.key];
+      return taken?.taken === true && typeof taken.time === 'string' && taken.time.slice(11) <= dose.time;
+    });
   } else if (tracker === 'weight') {
     const unit = input.weightUnit === 'lb' ? 'lb' : 'kg';
     const weight = number(input.weight);
@@ -343,6 +348,11 @@ export function lifeResult(type: string, config: LifeConfig, day: string, input:
       throw Error('Record an activity time within the selected period.');
     values.actualAt = actualAt.toISOString();
     values.actualLocal = typeof input.actualAt === 'string' ? input.actualAt : undefined;
+    if (onTime === undefined && clockTime(config.time)) {
+      const deadline = localInstant(lifeDeadline(config, day) + 'T' + config.time, config.zone);
+      if (deadline) onTime = +actualAt <= +deadline + (config.tolerance ?? 0) * 60000;
+    }
   }
+  if (onTime !== undefined) values.onTime = onTime;
   return { achieved, values, summary, actualOn };
 }

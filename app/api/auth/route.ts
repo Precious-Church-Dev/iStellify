@@ -32,10 +32,12 @@ export async function POST(req: Request) {
       await query('UPDATE sessions SET last_active=now() WHERE token_hash=$1', [digest(v!)]);
       return Response.json({ ok: true });
     }
-    if (action === 'changeTemporaryPassword') {
-      const user = await requireUser(true);
-      if (!user.password_change_required)
+    if (action === 'changeTemporaryPassword' || action === 'changePassword') {
+      const temporary = action === 'changeTemporaryPassword';
+      const user = await requireUser(temporary);
+      if (temporary && !user.password_change_required)
         throw new HttpError(400, 'No temporary password change is required.');
+      if (!temporary) await throttle('change-password:' + user.id, 5);
       const password = String(data.password || '');
       if (password.length < 12 || password.length > 128)
         throw new HttpError(400, 'Use a password between 12 and 128 characters.');
@@ -54,13 +56,13 @@ export async function POST(req: Request) {
         );
         if (!liveSession.rows.length)
           throw new HttpError(401, 'Your session has ended. Please sign in again.');
-        if (!member?.password_change_required)
+        if (temporary && !member?.password_change_required)
           throw new HttpError(400, 'No password change is required. Please sign in again.');
-        if (await verifyPassword(password, member.password_hash))
-          throw new HttpError(
-            400,
-            'Choose a different password from the temporary testing password.',
-          );
+        if (!temporary && (!member?.password_hash ||
+            !(await verifyPassword(String(data.currentPassword || ''), member.password_hash))))
+          throw new HttpError(400, 'The current password is incorrect.');
+        if (member.password_hash && await verifyPassword(password, member.password_hash))
+          throw new HttpError(400, 'Choose a different password.');
         await db.query(
           'UPDATE members SET password_hash=$1,password_change_required=false WHERE id=$2',
           [hash, user.id],
@@ -72,9 +74,11 @@ export async function POST(req: Request) {
         await db.query('UPDATE sessions SET last_active=now() WHERE token_hash=$1', [
           digest(session!),
         ]);
-        await audit(user.id, 'account.temporary_password_changed', user.id, {}, db);
+        await db.query('UPDATE password_resets SET used_at=now() WHERE member_id=$1 AND used_at IS NULL', [user.id]);
+        await db.query('UPDATE activation_tokens SET used_at=now() WHERE member_id=$1 AND used_at IS NULL', [user.id]);
+        await audit(user.id, temporary ? 'account.temporary_password_changed' : 'account.password_changed', user.id, {}, db);
       });
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, message: 'Password changed.' });
     }
     if (action === 'setup') {
       await throttle('bootstrap', 10);
@@ -99,12 +103,15 @@ export async function POST(req: Request) {
       return Response.json({ ok: true, message: 'Administrator created. Sign in as PCM0001.' });
     }
     if (action === 'activate') {
-      const raw = String(data.token || '');
+      const raw = String(data.token || '').trim();
       await throttle('activate:' + digest(raw), 5);
       const hash = await passwordHash(String(data.password || ''));
       await transaction(async (db: any) => {
+        const pending = (await db.query('SELECT member_id FROM activation_tokens WHERE token_hash=$1', [digest(raw)])).rows[0];
+        if (!pending) throw new HttpError(400, 'This activation code is invalid or expired.');
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [pending.member_id]);
         const r = await db.query(
-          'SELECT member_id FROM activation_tokens WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',
+          'SELECT a.member_id FROM activation_tokens a JOIN members m ON m.id=a.member_id WHERE a.token_hash=$1 AND a.used_at IS NULL AND a.expires_at>now() AND m.active FOR UPDATE OF a',
           [digest(raw)],
         );
         if (!r.rows.length) throw new HttpError(400, 'This activation code is invalid or expired.');
@@ -116,6 +123,7 @@ export async function POST(req: Request) {
         await db.query('UPDATE activation_tokens SET used_at=now() WHERE token_hash=$1', [
           digest(raw),
         ]);
+        await db.query('UPDATE password_resets SET used_at=now() WHERE member_id=$1 AND used_at IS NULL', [id]);
         await db.query('DELETE FROM sessions WHERE member_id=$1', [id]);
         await audit(id, 'activate', id, {}, db);
       });

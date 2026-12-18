@@ -106,6 +106,7 @@ CREATE INDEX IF NOT EXISTS attachment_uploads_owner ON attachment_uploads(owner_
 ALTER TABLE attachment_uploads ADD COLUMN IF NOT EXISTS upload_habit TEXT NOT NULL DEFAULT 'iNote';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS digital_inote BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE card_iblocks ADD COLUMN IF NOT EXISTS planned_day TEXT CHECK(planned_day IN ('Saturday','Sunday'));
+ALTER TABLE card_iblocks ADD COLUMN IF NOT EXISTS window_minutes INTEGER CHECK(window_minutes BETWEEN 1 AND 1439);
 ALTER TABLE commitments ADD COLUMN IF NOT EXISTS water_target_ml INTEGER NOT NULL DEFAULT 2500 CHECK(water_target_ml BETWEEN 250 AND 20000);
 ALTER TABLE logs ADD COLUMN IF NOT EXISTS required_servant_reviews INTEGER CHECK(required_servant_reviews IN (2,3));
 ALTER TABLE commitments ADD COLUMN IF NOT EXISTS life_type TEXT;
@@ -145,6 +146,9 @@ CREATE TABLE IF NOT EXISTS fragment_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS fragment_events_member_idx ON fragment_events(member_id,card_id,reason,occurrence);
+ALTER TABLE fragment_events DROP CONSTRAINT IF EXISTS fragment_events_reason_check;
+ALTER TABLE fragment_events ADD CONSTRAINT fragment_events_reason_check
+  CHECK (reason IN ('completion','streak','on_time'));
 CREATE TABLE IF NOT EXISTS church_media_completion (
   member_id TEXT NOT NULL REFERENCES members(id),
   item_id TEXT NOT NULL REFERENCES ministry_items(id),

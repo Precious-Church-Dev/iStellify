@@ -4,7 +4,7 @@ import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments'
 import { v21Action, v21State } from '@/lib/v21';
 import { memberDailyProgress } from '@/lib/stelli-progress';
 import { legacyLifeReset, lifeAction, lifeSnapshot } from '@/lib/stelli-life-service';
-import { lifePolicy, lightStreaks, reconcileStreak, syncFragmentTotal } from '@/lib/stelli-rewards';
+import { lifePolicy, lightStreaks, reconcileStreak, stelliFragLeaderboard, syncFragmentTotal } from '@/lib/stelli-rewards';
 import { driveConfigured, validateDriveFolder } from '@/lib/drive-storage';
 import { uploadLimit, UPLOAD_SIZE_OPTIONS } from '@/lib/upload-policy';
 import {
@@ -31,7 +31,10 @@ import {
   additionalActions,
   cardIBlock,
   cardWasAbsent,
+  clockMinute,
+  completionInIBlock,
   fixedIBlock,
+  iBlockCompletionDay,
   iBlockUnlockHabit,
   logIBlock,
   readIBlock,
@@ -130,7 +133,9 @@ export async function GET(req: Request) {
       for (let date = from; date <= through; date = addDays(date, 1))
         periods.add(cardPeriod(historyCard, date, commitment?.frequency));
       const logs = await run(
-        'SELECT * FROM logs WHERE member_id=$1 AND habit=$2 AND NOT removed AND period=ANY($3::text[])',
+        `SELECT l.*, COALESCE(c.points,0) AS frag_points FROM logs l
+         LEFT JOIN fragment_credits c ON c.log_id=l.id
+         WHERE l.member_id=$1 AND l.habit=$2 AND NOT l.removed AND l.period=ANY($3::text[])`,
         [subject.id, historyCard, [...periods]],
       );
       return Response.json({ logs }, { headers: { 'Cache-Control': 'no-store' } });
@@ -249,6 +254,7 @@ export async function GET(req: Request) {
             'SELECT id,pcm,name,nickname,tag,email,roles,active,spiritual_state,digital_inote,password_hash IS NOT NULL AS activated FROM members ORDER BY pcm',
           ),
           groups: await run('SELECT * FROM groups ORDER BY kind,code'),
+          fragBoard: await stelliFragLeaderboard(),
           cardGrants: await run('SELECT member_id,card_type,expires_at,until_submission,record_access,history_from::text,history_through::text FROM card_update_grants WHERE expires_at IS NULL OR expires_at>clock_timestamp()'),
           memberships: await run('SELECT * FROM memberships'),
           guardians: await run('SELECT guardian_id,child_id,consent_at FROM guardian_links'),
@@ -380,12 +386,17 @@ export async function POST(req: Request) {
         fail('This activity is not enabled for children in the pilot.', 403);
       if (fixedIBlock(habit)) fail('The ' + habit + ' iBlock has fixed timing.', 403);
       const isRequest = b.action === 'requestIBlockUnlock';
-      const block = readIBlock(b.duration, b.plannedTime);
+      if (!isRequest && b.timingMode !== undefined && !['fixed', 'range'].includes(b.timingMode))
+        fail('Choose fixed time or a time range.');
+      const window = b.timingMode === 'range' ? b.windowMinutes ?? '' : undefined;
+      const block = readIBlock(b.duration, b.plannedTime, window);
       const plannedDay = habit === 'iTithes' ? b.plannedDay : null;
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
       if (isRequest && (!reason || reason.length > 4000))
         fail('Explain why the iBlock needs to change (maximum 4,000 characters).');
-      if (!isRequest && !block) fail('Enter 1 to 1440 planned minutes and a valid start time.');
+      if (!isRequest && !block)
+        fail(b.timingMode === 'range' ? 'Enter planned minutes and a time range that ends before midnight.' :
+          'Enter 1 to 1440 planned minutes and a valid start time.');
       if (!isRequest && habit === 'iTithes' && (
         !['Saturday', 'Sunday'].includes(plannedDay) ||
         (plannedDay === 'Sunday' && block!.plannedTime >= '08:00')
@@ -426,7 +437,8 @@ export async function POST(req: Request) {
         }
         if (!block) fail('Enter 1 to 1440 planned minutes and a valid start time.');
         if (prior?.duration === block.duration && prior.plannedTime === block.plannedTime &&
-          (prior.plannedDay || null) === plannedDay) return;
+          (prior.plannedDay || null) === plannedDay &&
+          (prior.windowMinutes ?? null) === (block.windowMinutes ?? null)) return;
         const grace = (
           await db.query(
             "SELECT id FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND status='approved' AND expires_at>now() ORDER BY reviewed_at DESC LIMIT 1 FOR UPDATE",
@@ -436,8 +448,10 @@ export async function POST(req: Request) {
         if (!canEdit && !grace)
           fail('iBlock is locked. Edit on Sunday from 1:00–3:00 PM or request an unlock.', 403);
         await db.query(
-          'INSERT INTO card_iblocks(member_id,habit,effective_day,duration,planned_time,planned_day) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(member_id,habit,effective_day) DO UPDATE SET duration=excluded.duration,planned_time=excluded.planned_time,planned_day=excluded.planned_day',
-          [subject.id, habit, day, block.duration, block.plannedTime, plannedDay],
+          `INSERT INTO card_iblocks(member_id,habit,effective_day,duration,planned_time,planned_day,window_minutes)
+           VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(member_id,habit,effective_day) DO UPDATE SET
+           duration=excluded.duration,planned_time=excluded.planned_time,planned_day=excluded.planned_day,window_minutes=excluded.window_minutes`,
+          [subject.id, habit, day, block.duration, block.plannedTime, plannedDay, block.windowMinutes ?? null],
         );
         if (grace)
           await db.query("UPDATE unlock_requests SET status='used' WHERE id=$1", [grace.id]);
@@ -662,11 +676,12 @@ export async function POST(req: Request) {
           fail('This habit is outside its schedule. Ask for a card unlock to log that date.', 403);
         const titheCorrection = habit === 'iTithes' && log?.care_tithe_group_id &&
           !log.removed && log.status === 'flagged' && !b.draft;
-        if (!titheCorrection && !grace && !cardLogOpen(grants, type, habit, day, now, zone,
-          Boolean(log && !log.removed && log.status !== 'draft'), frequency))
+        if (!titheCorrection && !grace && !cardLogOpen(grants, type, habit, day, now, zone, frequency))
           fail('This card is locked. Request an unlock to submit or correct a closed period.', 403);
         if (log && !log.removed && Number(b.version) !== log.version)
           fail('This entry changed. Reload before submitting again.', 409);
+        if (log && !log.removed && log.status !== 'draft' && b.draft)
+          fail('Save the correction as a submission.', 409);
         const groupIds: string[] = log?.group_ids ?? groupsForHabit.map((group) => group.group_id);
         const reviewCard = SERVANT_VERIFIED_CARDS.includes(habit);
         const assignedFcg = reviewCard && log
@@ -692,6 +707,7 @@ export async function POST(req: Request) {
               DAILY.includes(habit) || !builtInCard(habit)
             ? 'confirmed'
             : 'pending';
+        let rangePlanned = false;
         if (physicalCard) {
           delete data.duration;
           delete data.plannedDuration;
@@ -716,11 +732,13 @@ export async function POST(req: Request) {
             if (
               b.cardVersion === 2 &&
               (data.plannedTime !== block.plannedTime ||
-                Number(data.plannedDuration) !== block.duration)
+                Number(data.plannedDuration) !== block.duration ||
+                Number(data.plannedWindowMinutes ?? 0) !== (block.windowMinutes ?? 0))
             )
               fail('Your iBlock changed. Reopen the card before submitting.', 409);
             const actual = readIBlock(data.duration, block.plannedTime);
-            if (!actual || typeof data.completedOnTime !== 'boolean')
+            if (!actual) fail('Enter actual minutes.');
+            if (!block.windowMinutes && typeof data.completedOnTime !== 'boolean')
               fail('Enter actual minutes and answer Yes or No for timing.');
             data.duration = actual.duration;
           }
@@ -728,6 +746,26 @@ export async function POST(req: Request) {
             data.plannedTime = block.plannedTime;
             data.plannedDuration = block.duration;
             if (habit === 'iTithes') data.plannedDay = block.plannedDay || 'Sunday';
+            if (block.windowMinutes) {
+              rangePlanned = true;
+              data.plannedWindowMinutes = block.windowMinutes;
+              const savedDay = log?.status !== 'draft' && log?.data.actualCompletionDate;
+              const completionDay = typeof savedDay === 'string' && validDay(savedDay)
+                ? savedDay : iBlockCompletionDay(habit, day, block);
+              const result = completionInIBlock(block, data.actualCompletionTime);
+              if (b.draft) {
+                delete data.completedOnTime;
+                if (result === undefined) delete data.actualCompletionTime;
+              } else {
+                if (result === undefined) fail('Enter the actual completion time.');
+                const current = localClock(now, zone);
+                if (completionDay > current.day || (completionDay === current.day &&
+                  clockMinute(data.actualCompletionTime)! > current.minutes))
+                  fail('Enter a completion time that has already occurred.');
+                data.completedOnTime = result;
+              }
+              data.actualCompletionDate = completionDay;
+            }
           } else if (b.cardVersion === 2) {
             delete data.plannedTime;
             delete data.plannedDuration;
@@ -736,6 +774,11 @@ export async function POST(req: Request) {
         if (absent) {
           delete data.completedOnTime;
           delete data.duration;
+        }
+        if (!rangePlanned || absent) {
+          delete data.plannedWindowMinutes;
+          delete data.actualCompletionDate;
+          delete data.actualCompletionTime;
         }
         if (data.extraActions !== undefined)
           data.extraActions = additionalActions(data.extraActions).join('\n');
@@ -1225,24 +1268,36 @@ export async function POST(req: Request) {
       });
     }
     if (b.action === 'reset') {
-      const member = (await run('SELECT * FROM members WHERE id=$1', [b.id]))[0];
-      if (!member) fail('Member not found.');
       const raw = token();
-      await transaction(async (db: any) => {
+      const member = await transaction(async (db: any) => {
+        const target = (await db.query(
+          'SELECT pcm,password_hash IS NOT NULL AS activated FROM members WHERE id=$1 AND active FOR NO KEY UPDATE',
+          [b.id],
+        )).rows[0];
+        if (!target) fail('Active member not found.', 404);
         await db.query(
           'UPDATE activation_tokens SET used_at=now() WHERE member_id=$1 AND used_at IS NULL',
           [b.id],
         );
-        await db.query(
-          "INSERT INTO activation_tokens(token_hash,member_id,expires_at) VALUES($1,$2,now()+interval '24 hours')",
-          [digest(raw), b.id],
-        );
-        await db.query('DELETE FROM sessions WHERE member_id=$1', [b.id]);
-        await audit(u.id, 'account.activation_issue', b.id, {}, db);
+        await db.query('UPDATE password_resets SET used_at=now() WHERE member_id=$1 AND used_at IS NULL', [b.id]);
+        if (target.activated) {
+          await db.query(
+            "INSERT INTO password_resets(token_hash,member_id,expires_at) VALUES($1,$2,now()+interval '24 hours')",
+            [digest(raw), b.id],
+          );
+        } else {
+          await db.query(
+            "INSERT INTO activation_tokens(token_hash,member_id,expires_at) VALUES($1,$2,now()+interval '24 hours')",
+            [digest(raw), b.id],
+          );
+        }
+        await audit(u.id, target.activated ? 'account.password_reset_issue' : 'account.activation_issue', b.id, {}, db);
+        return target;
       });
       return Response.json({
         ok: true,
         activationToken: raw,
+        purpose: member.activated ? 'reset' : 'activation',
         pcm: member.pcm,
         message: 'Deliver this one-use code privately. It expires in 24 hours.',
       });

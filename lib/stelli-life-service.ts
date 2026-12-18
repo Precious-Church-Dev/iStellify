@@ -286,7 +286,7 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     const pauses = await managedPauses(db, card.id);
     const request = typeof b.request === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(b.request) ? b.request : null;
     if (request && request === log?.data.request) return response('Activity already saved.', log.id);
-    const { editable, unlocked, scheduled } = lifeEntryAccess({ ...card, pauses }, day, config, log, grants, now, zone, policy);
+    const { editable, unlocked } = lifeEntryAccess({ ...card, pauses }, day, config, log, grants, now, zone, policy);
     if (!editable)
       deny('This occurrence is outside its logging window.', 403);
     if (log && Number(b.version) !== log.version) deny('This entry changed. Reopen it before saving.', 409);
@@ -320,8 +320,8 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
     if (!b.draft) {
       if (unlocked) await consumeCardGrant(db, subject.id, 'life');
       const canReward = trackerFor(card.life_type) !== 'calories' || policy?.calorieReward === true;
-      const eligible = result.achieved && scheduled && canReward;
-      const amount = policy && day >= policy.effective ? policy.base : 0;
+      const eligible = result.achieved;
+      const amount = policy && day >= policy.effective ? Math.max(1, policy.base) : 1;
       const earningKey = card.life_type + ':' + config.title.trim().toLocaleLowerCase();
       const rewardKey = log?.data.earningKey || earningKey;
       await db.query("UPDATE logs SET data=data || jsonb_build_object('earningKey',$2::text) WHERE id=$1", [id, rewardKey]);
@@ -331,6 +331,8 @@ export async function lifeAction(b: any, actor: any, subject: any, zone: string)
       );
       const duplicate = duplicates.rows.length > 0;
       await eventBalance(db, subject.id, card.id, period, 'completion', eligible, duplicate ? 0 : amount, policy?.version ?? 0);
+      await eventBalance(db, subject.id, card.id, period, 'on_time',
+        eligible && result.values.onTime === true, duplicate ? 0 : 1, policy?.version ?? 0);
       const timeline = await managedLogs(db, subject.id, card.id);
       const streak = lifeStreak(timeline, versions, localClock(now, config.zone).day, pauses);
       await reconcileStreak(db, subject.id, card.id, streak.milestones, policy, canReward && !duplicate);

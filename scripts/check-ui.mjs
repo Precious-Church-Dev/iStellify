@@ -26,7 +26,7 @@ try {
   assert.ok(profileResponse.ok());
   const { profile } = await profileResponse.json();
   const fragments = page.locator('.stellipath-identity .stellipath-fragments');
-  assert.equal(await fragments.locator('span').textContent(), 'Stellar Fragments Earned:');
+  assert.equal(await fragments.locator('span').textContent(), 'StelliFrag earned');
   assert.equal(
     await fragments.locator('b').textContent(),
     profile.stellar_fragments.toLocaleString('en-US'),
@@ -68,9 +68,25 @@ try {
   await shot('weekly');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('mobile');
-  assert.ok(
-    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2),
-  );
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const mobile = await page.evaluate(() => {
+      const fontSize = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
+      const button = document.querySelector('.weekly-matrix .yes-no').getBoundingClientRect();
+      const input = document.querySelector('.weekly-card-modal input:not([type="checkbox"])');
+      const table = document.querySelector('.weekly-table-wrap');
+      return {
+        bodyText: fontSize('body'), tableText: fontSize('.weekly-matrix th'),
+        inputText: parseFloat(getComputedStyle(input).fontSize),
+        buttonWidth: button.width, buttonHeight: button.height,
+        tableScrolls: table.scrollWidth > table.clientWidth,
+        pageFits: document.documentElement.scrollWidth <= window.innerWidth + 2,
+      };
+    });
+    assert.ok(mobile.pageFits && mobile.tableScrolls, JSON.stringify({ width, ...mobile }));
+    assert.ok(mobile.bodyText >= 16 && mobile.inputText >= 16 && mobile.tableText >= 14, JSON.stringify(mobile));
+    assert.ok(mobile.buttonWidth >= 44 && mobile.buttonHeight >= 44, JSON.stringify(mobile));
+  }
   const kidsPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await kidsPage.goto(base);
   await kidsPage.locator('input[name=pcm]').fill('PCM0007');

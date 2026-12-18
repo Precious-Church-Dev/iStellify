@@ -40,7 +40,7 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...data,
-          token: mode === 'resetPassword' ? resetToken : data.token,
+          token: mode === 'resetPassword' ? resetToken || data.token : data.token,
           action: mode,
         }),
       });
@@ -50,6 +50,7 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
         sessionStorage.setItem('istelli-greeting-pending', 'yes');
         location.reload();
       } else {
+        setResetToken('');
         setMode('login');
         setNotice(b.message);
       }
@@ -148,6 +149,11 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
                 <input name="token" required autoComplete="off" />
               </label>
             )}
+            {mode === 'resetPassword' && !resetToken && (
+              <label>Private reset code
+                <input name="token" required autoComplete="off" />
+              </label>
+            )}
             {mode === 'requestReset' && (
               <label>
                 Registered email or Church Number
@@ -204,11 +210,16 @@ export default function Login({ needsSetup }: { needsSetup: boolean }) {
               <ArrowRight size={17} />
             </button>
           </form>
+          {mode === 'requestReset' && <button type="button" className="text-button"
+            onClick={() => { setError(''); setNotice(''); setMode('resetPassword'); }}>
+            Enter a private reset code
+          </button>}
           {!needsSetup && (
             <button
               className="text-button"
               onClick={() => {
                 setMode(mode === 'login' ? 'activate' : 'login');
+                setResetToken('');
                 setError('');
               }}
             >

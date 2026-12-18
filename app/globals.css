@@ -3473,6 +3473,7 @@ td .text-button {
   width: 160px;
   text-align: left;
 }
+.weekly-matrix.has-time-range { min-width: 1040px; }
 .weekly-matrix th,
 .weekly-matrix td {
   padding: 10px 4px;
@@ -4332,3 +4333,126 @@ td .text-button {
 .church-resource-player { display: grid; justify-items: start; gap: .75rem; margin-block: 1rem; }
 .church-resource-player iframe { aspect-ratio: 16 / 9; width: min(100%, 960px); border: 0; border-radius: .75rem; background: #172535; }
 .review-answer { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 42rem; }
+
+/* Keep reading and touch controls comfortably sized in the mobile layout. */
+@media (max-width: 800px) {
+  body { font-size: 1rem; }
+  h2 { font-size: 1.375rem; }
+  h3 { font-size: 1.125rem; }
+
+  label, legend, .section-heading p, .page-heading p,
+  .login-form > p, .login-copy p, .error, .success,
+  .habit-card p, .overview-panel p, .record-row p {
+    font-size: .9375rem;
+  }
+  small, .fine-print, .modal .eyebrow, .habit-frequency,
+  .habit-bottom, .badge, .habit-bottom .badge, .record-row .badge,
+  .life-summary-row small, .week-strip span, .frequency-note, .mobile-matrix-hint {
+    font-size: .8125rem;
+  }
+  .habit-card p, .habit-frequency, .habit-bottom { color: var(--muted); }
+  .habit-frequency { letter-spacing: .04em; }
+
+  input, select, textarea, .modal input, .modal select, .modal textarea,
+  .login-form input {
+    font-size: 1rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  input:not([type='checkbox'], [type='radio']), select, .check-card {
+    min-height: 44px;
+  }
+  input[type='checkbox'], input[type='radio'] {
+    width: 20px;
+    min-height: 20px;
+    flex: 0 0 auto;
+  }
+  .button, .text-button, .section-heading .text-button, td .text-button,
+  .tabs button, .module-tabs button, .weekly-card-modal .modal-actions .button {
+    min-height: 44px;
+    font-size: .9375rem;
+    white-space: normal;
+  }
+  .button, .tabs button, .module-tabs button { line-height: 1.25; }
+  .button svg, .sidebar nav svg { flex-shrink: 0; }
+  .icon-button, .notification-button {
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sidebar {
+    width: min(285px, calc(100vw - 40px));
+    padding: 20px 16px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .sidebar nav button, .signout {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .sidebar nav button:not(.active), .signout { color: var(--ink); }
+  .nav-caption, .church-label { font-size: .8125rem; }
+  .topbar-right { gap: 8px; }
+  .breadcrumb { min-width: 0; font-size: .875rem; }
+  .topbar-right .private-label { font-size: .8125rem; }
+  .stat-label, .stat-card p, .stat-card small { font-size: .8125rem; }
+  .section-heading { flex-wrap: wrap; }
+  .section-heading h2, .modal h2 { font-size: 1.375rem; }
+  .habit-card h3 { font-size: 1.125rem; }
+  .habit-top, .habit-bottom { flex-wrap: wrap; }
+  .week-strip {
+    grid-template-columns: repeat(7, minmax(44px, 1fr));
+    overflow-x: auto;
+    gap: 4px;
+  }
+  .week-strip button { min-height: 48px; padding-inline: 2px; }
+  .life-day { font-size: .9375rem; overflow-wrap: anywhere; }
+  .life-day small { font-size: .8125rem; }
+
+  .modal { max-height: calc(100dvh - 24px); overscroll-behavior: contain; }
+  .modal-header { gap: 8px; }
+  .modal-header .icon-button { flex-shrink: 0; }
+  .card-controls { font-size: .9375rem; }
+  .weekly-matrix { min-width: 740px; }
+  .weekly-matrix th, .weekly-matrix td { font-size: .875rem; }
+  .weekly-matrix small { font-size: .8125rem; white-space: normal; }
+  .weekly-matrix th button, .weekly-matrix .yes-no { min-width: 44px; min-height: 44px; }
+  .weekly-matrix .yes-no { font-size: .875rem; }
+  .weekly-matrix th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    width: 130px;
+    padding-right: 8px;
+    background: var(--surface);
+  }
+  .table-wrap th, .table-wrap td { font-size: .875rem; }
+  .panel summary { min-height: 44px; font-size: .9375rem; padding-block: 9px; }
+  .attachment-viewer-header .text-button, .attachment-viewer-header a { min-height: 44px; }
+  .attachment-viewer-header a { display: inline-flex; align-items: center; }
+}
+
+@media (max-width: 570px) {
+  .habit-grid, .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .habit-card { padding: 14px; gap: 12px; min-height: 0; }
+  .habit-top { gap: 6px; }
+  .habit-bottom .badge { white-space: normal; }
+  .frequency-columns { grid-template-columns: 1fr; }
+  .frequency-columns h3, .link-group-columns h3 { font-size: .9375rem; }
+  .frequency-columns button { font-size: .9375rem; min-height: 44px; }
+  .life-week { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .card-phase { grid-template-columns: minmax(0, 1fr); }
+  .card-phase > aside {
+    writing-mode: horizontal-tb;
+    transform: none;
+    justify-content: flex-start;
+    padding: 7px 12px;
+  }
+  .standard-stellicard .card-phase > div { padding: 12px; }
+}
+
+@media (max-width: 420px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+}

@@ -71,7 +71,8 @@ test('configured weekdays, one monthly due date, and local closing boundaries', 
   assert.equal(lifeOpen(fast, '2026-12-01', new Date('2026-12-02T00:00:00+08:00'), { dailyDays: 1 }), true);
   const monthly = newConfig('iLearn', { cadence: 'monthly', dueDay: 31, time: '12:00', rule: 'done' });
   assert.equal(lifeDeadline(monthly, '2027-02-01'), '2027-02-28');
-  assert.equal(lifeOpen(monthly, '2027-02-27', new Date('2027-02-28T12:00:00+08:00')), false);
+  assert.equal(lifeOpen(monthly, '2027-02-27', new Date('2027-02-28T23:59:59+08:00')), true);
+  assert.equal(lifeOpen(monthly, '2027-02-27', new Date('2027-03-01T00:00:00+08:00')), false);
 });
 
 test('sleep and fasting use overnight timestamps and reject reversed intervals', () => {
@@ -131,6 +132,31 @@ test('taken optional-only intakes are completed in both new and already saved re
   assert.equal(normalizeIntakeEntry('iMeds', versions, entry).data.summary, '1 optional intake taken');
   assert.equal(normalizeIntakeEntry('iHerb', versions, entry).data.achieved, true);
   assert.equal(normalizeIntakeEntry('iMeds', versions, { ...entry, status: 'draft' }).data.achieved, false);
+});
+
+test('a finalized StelliLife entry remains editable through 11:59:59 PM', () => {
+  const day = '2026-12-08';
+  const config = newConfig('iStop', { time: '08:00' });
+  const card = { life_type: 'iStop', start: day, ends: null, archived: false, pauses: [] };
+  const entry = { id: 'log', habit: 'card', period: day, version: 1, status: 'confirmed',
+    data: { actualOn: day, configDay: day, achieved: true, values: {}, summary: 'Completed' } };
+  assert.equal(lifeEntryAccess(card, day, config, entry, [], new Date(day + 'T23:59:59+08:00'), zone).editable, true);
+  assert.equal(lifeEntryAccess(card, day, config, entry, [], new Date('2026-12-09T00:00:00+08:00'), zone).editable, false);
+});
+
+test('StelliLife records completion separately from the configured timing target', () => {
+  const day = '2026-12-06';
+  const goal = newConfig('custom', { rule: 'done', time: '07:00' });
+  const complete = (actualAt: string) => lifeResult('custom', goal, day, { done: true, actualAt }, now);
+  assert.equal(complete(day + 'T07:00').values.onTime, true);
+  assert.equal(complete(day + 'T07:01').values.onTime, false);
+  assert.equal(complete(day + 'T07:01').achieved, true);
+  const sleep = newConfig('iSleep', { startTime: '22:00', time: '06:00', target: 360, tolerance: 15 });
+  const sleepResult = lifeResult('iSleep', sleep, day, {
+    start: '2026-12-05T23:00', end: day + 'T07:00', minutes: 420,
+  }, now);
+  assert.equal(sleepResult.achieved, true);
+  assert.equal(sleepResult.values.onTime, false);
 });
 
 test('every StelliLife template and a custom card can record achieved activity from before setup when unlocked', () => {

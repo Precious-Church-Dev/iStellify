@@ -32,10 +32,10 @@ export function lifeEntryAccess(
   const overnightSleep = tracker === 'sleep' && config.startTime > config.time;
   const ordinary = (scheduled || (inSchedule && ['nap', 'intake'].includes(tracker))) &&
     (activityRecordChangeOpen(grants, 'life', day, today, currentPeriod, now, zone) ||
-      (entry?.status !== 'confirmed' && lifeOpen(config, day, now, {
+      lifeOpen(config, day, now, {
         dailyDays: Math.max(policy?.dailyDays ?? 0, overnightSleep ? 1 : 0),
         periodMinutes: entry ? policy?.periodMinutes : 0,
-      })));
+      }));
   return { editable: ordinary, unlocked, scheduled };
 }
 

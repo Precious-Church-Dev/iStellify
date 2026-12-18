@@ -234,7 +234,7 @@ export default function MinistryModule({
                   {completed ? 'Completed · Mark as incomplete'
                     : kind === 'view' ? 'Mark as watched' : 'Mark as reviewed'}
                 </button>
-                {!completed && <small>Earn {CHURCH_MEDIA_FRAGMENTS} Stellar Fragment.</small>}
+                {!completed && <small>Earn {CHURCH_MEDIA_FRAGMENTS} StelliFrag.</small>}
               </>}
             </div>
           )}

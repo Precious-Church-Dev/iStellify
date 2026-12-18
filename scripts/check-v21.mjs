@@ -486,4 +486,31 @@ for (const [kind, url] of [
 }
 console.log('PASS admins manage all three media tabs and removal preserves earned fragments');
 
+const rangePlan = { action: 'saveIBlock', habit: 'iPray', duration: 15, plannedTime: '07:00',
+  timingMode: 'range', windowMinutes: 240 };
+assert.equal((await call(scopedMember, { ...rangePlan, plannedTime: '23:00' })).status, 400);
+await cardUpdates('light', 'manual');
+assert.equal((await call(scopedMember, rangePlan)).status, 200);
+const rangeDay = new Date(scopedWeek + 'T12:00:00Z');
+rangeDay.setUTCDate(rangeDay.getUTCDate() - 2);
+const rangeDate = rangeDay.toISOString().slice(0, 10);
+const rangeEntry = { ...prayer, cardVersion: 2, date: rangeDate, data: {
+  morning: true, duration: 20, plannedTime: '07:00', plannedDuration: 15, plannedWindowMinutes: 240,
+} };
+assert.equal((await call(scopedMember, rangeEntry)).status, 400);
+const onTimeEntry = { ...rangeEntry, data: { ...rangeEntry.data, actualCompletionTime: '11:00', completedOnTime: false } };
+assert.equal((await call(scopedMember, onTimeEntry)).status, 200);
+const savedRange = (await call(scopedMember, undefined, rangeDate)).body.logs.find((entry) => entry.habit === 'iPray');
+assert.equal(savedRange.data.completedOnTime, true);
+assert.equal(savedRange.data.actualCompletionDate, rangeDate);
+assert.equal((await call(scopedMember, { ...rangePlan, timingMode: 'fixed' })).status, 200);
+assert.equal((await call(scopedMember, { ...onTimeEntry, version: savedRange.version,
+  data: { ...onTimeEntry.data, actualCompletionTime: '11:01', completedOnTime: true },
+})).status, 200);
+const correctedRange = (await call(scopedMember, undefined, rangeDate)).body.logs.find((entry) => entry.habit === 'iPray');
+assert.equal(correctedRange.data.completedOnTime, false);
+assert.equal(correctedRange.data.plannedWindowMinutes, 240);
+await cardUpdates('light', 'lock');
+console.log('PASS completion windows are calculated on the server and saved with the activity revision');
+
 console.log('All synthetic integration checks passed.');

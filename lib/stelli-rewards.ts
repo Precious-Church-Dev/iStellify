@@ -1,5 +1,5 @@
 import { query } from './db.mjs';
-import { DAILY } from './domain';
+import { DAILY, hashableHabits } from './domain';
 import { dailyStreak } from './stelli-streaks';
 import { token } from './security';
 
@@ -18,7 +18,7 @@ export async function lifePolicy(db = { query }): Promise<LifePolicy | null> {
 }
 
 export async function eventBalance(
-  db: any, member: string, card: string, occurrence: string, reason: 'completion' | 'streak',
+  db: any, member: string, card: string, occurrence: string, reason: 'completion' | 'streak' | 'on_time',
   eligible: boolean, amount: number, policyVersion: number,
 ) {
   const { rows } = await db.query(
@@ -75,4 +75,28 @@ export async function syncFragmentTotal(db: any, member: string) {
     'UPDATE members SET stellar_fragments=COALESCE((SELECT sum(points) FROM fragment_credits WHERE member_id=$1),0)+COALESCE((SELECT sum(delta) FROM fragment_events WHERE member_id=$1),0) WHERE id=$1',
     [member],
   );
+}
+
+export async function stelliFragLeaderboard() {
+  const { rows } = await query(
+    `WITH card_points AS (
+      SELECT c.member_id, l.habit=ANY($1::text[]) AS light, c.points AS points
+      FROM fragment_credits c JOIN logs l ON l.id=c.log_id
+      WHERE NOT l.removed AND (l.habit=ANY($1::text[]) OR EXISTS (
+        SELECT 1 FROM commitments k WHERE k.id=l.habit AND k.member_id=c.member_id
+      ))
+      UNION ALL
+      SELECT e.member_id, e.card_id=ANY($1::text[]), e.delta
+      FROM fragment_events e WHERE e.card_id=ANY($1::text[]) OR EXISTS (
+        SELECT 1 FROM commitments k WHERE k.id=e.card_id AND k.member_id=e.member_id
+      )
+    ), totals AS (
+      SELECT member_id, sum(points) FILTER (WHERE light) AS light,
+        sum(points) FILTER (WHERE NOT light) AS life FROM card_points GROUP BY member_id
+    )
+    SELECT m.pcm, COALESCE(t.light,0)::integer AS light, COALESCE(t.life,0)::integer AS life
+    FROM members m LEFT JOIN totals t ON t.member_id=m.id WHERE m.active ORDER BY m.pcm`,
+    [hashableHabits],
+  );
+  return rows as { pcm: string; light: number; life: number }[];
 }

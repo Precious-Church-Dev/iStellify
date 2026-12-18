@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Clock3 } from 'lucide-react';
 import {
   cardIBlock,
+  displayIBlock,
   displayBlockTime,
   fixedIBlock,
   iBlockUnlockHabit,
@@ -29,6 +30,7 @@ export default function IBlockPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [timingChoice, setTimingChoice] = useState<'fixed' | 'range' | null>(null);
   const fixed = fixedIBlock(habit);
   if (fixed) {
     return (
@@ -61,6 +63,7 @@ export default function IBlockPanel({
   }
   const day = localClock(clock, state.timezone).day;
   const block = cardIBlock(state.iBlocks || [], habit, day, commitment);
+  const timingMode = timingChoice ?? (block?.windowMinutes ? 'range' : 'fixed');
   const requests = state.unlocks.filter(
     (item: any) => item.member_id === state.subject.id && item.habit === iBlockUnlockHabit(habit),
   );
@@ -78,6 +81,7 @@ export default function IBlockPanel({
     try {
       const values = Object.fromEntries(new FormData(event.currentTarget));
       await act({ action, subject: state.subject.id, habit, ...values });
+      if (action === 'saveIBlock') setTimingChoice(null);
       setRequest(false);
       setNotice(action === 'saveIBlock' ? 'iBlock saved.' : 'Schedule unlock requested.');
     } catch (error) {
@@ -95,7 +99,7 @@ export default function IBlockPanel({
       </aside>
       <div>
         <form
-          key={block ? block.duration + '/' + block.plannedTime + '/' + block.plannedDay : 'initial'}
+          key={block ? [block.duration, block.plannedTime, block.plannedDay, block.windowMinutes].join('/') : 'initial'}
           onSubmit={(event) => submit(event, 'saveIBlock')}
         >
           <div className="form-grid">
@@ -120,8 +124,15 @@ export default function IBlockPanel({
                 disabled={!editable || busy}
               />
             </label>
+            <label>iBlock B · Schedule type
+              <select name="timingMode" value={timingMode} disabled={!editable || busy}
+                onChange={(event) => setTimingChoice(event.target.value as 'fixed' | 'range')}>
+                <option value="fixed">Fixed time</option>
+                <option value="range">Time range</option>
+              </select>
+            </label>
             <label>
-              {habit === 'iTithes' ? 'iBlock B · Scheduled submission time' : 'iBlock B · Scheduled start time'}
+              {timingMode === 'range' ? 'Window start time' : habit === 'iTithes' ? 'Scheduled submission time' : 'Scheduled start time'}
               <input
                 name="plannedTime"
                 type="time"
@@ -130,7 +141,13 @@ export default function IBlockPanel({
                 disabled={!editable || busy}
               />
             </label>
+            {timingMode === 'range' && <label>Window length (minutes)
+              <input name="windowMinutes" type="number" min={1} max={1439} step={1} required
+                defaultValue={block?.windowMinutes ?? 240} disabled={!editable || busy} />
+              <small>240 minutes is 4 hours. The window must end before midnight.</small>
+            </label>}
           </div>
+          {block?.windowMinutes && <p className="fine-print">Saved completion window {displayIBlock(block)}.</p>}
           <p className="fine-print">
             Edit on Sundays from 1:00 to 3:00 PM ({state.timezone}). Your schedule carries over each
             week.

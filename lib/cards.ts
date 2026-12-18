@@ -84,7 +84,7 @@ type LightSchedule = {
 };
 const sundayToMondayReview = { start: 840, end: 1440 + 1200, lock: 1440 + 1200 };
 const daily = { start: 0, end: 1440, day: 'daily' } as const;
-const weekend = { start: 0, end: 480, day: 'saturday' } as const;
+const weekend = { start: 0, end: 1440, day: 'saturday' } as const;
 export const LIGHT_SCHEDULE: Readonly<Partial<Record<string, LightSchedule>>> = {
   iRead: { member: daily },
   iPray: { member: daily },
@@ -96,12 +96,12 @@ export const LIGHT_SCHEDULE: Readonly<Partial<Record<string, LightSchedule>>> = 
     member: weekend,
     review: { groupAuditor: { start: 840, end: 1080, lock: 1080 }, churchAuditor: { start: 1080 } },
   },
-  iPraise: { member: { start: 510, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
-  iCare: { member: { start: 630, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
-  iNote: { member: { start: 540, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
-  iSpeak: { member: { start: 630, end: 1200, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iPraise: { member: { start: 510, end: 1440, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iCare: { member: { start: 630, end: 1440, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iNote: { member: { start: 540, end: 1440, day: 'sunday' }, review: { leader: sundayToMondayReview } },
+  iSpeak: { member: { start: 630, end: 1440, day: 'sunday' }, review: { leader: sundayToMondayReview } },
   iShare: {
-    member: { start: 0, end: 480, day: 'month' },
+    member: { start: 0, end: 1440, day: 'month' },
     review: { leader: { start: 480, end: 720, lock: 720 } },
   },
 };
@@ -225,12 +225,12 @@ export function lightScheduleDescription(habit: string) {
     return { window: 'Daily, 12:00 AM–11:59:59 PM', lock: 'Daily at 11:59:59 PM' };
   if (member.day === 'month')
     return {
-      window: 'From the 1st until ' + timeLabel(member.end) + ' on the last Sunday',
-      lock: 'Last Sunday at ' + timeLabel(member.end),
+      window: 'From the 1st through 11:59:59 PM on the last Sunday',
+      lock: 'After 11:59:59 PM on the last Sunday',
     };
   const start = (member.day === 'saturday' ? 'Saturday ' : 'Sunday ') + timeLabel(member.start);
-  const end = (member.day === 'saturday' ? 'Sunday ' : '') + timeLabel(member.end);
-  return { window: start + '–' + end, lock: 'Sunday at ' + timeLabel(member.end) };
+  const end = (member.day === 'saturday' ? 'Sunday ' : '') + '11:59:59 PM';
+  return { window: start + '–' + end, lock: 'After 11:59:59 PM on Sunday' };
 }
 export function reviewScheduleDescription(habit: string, stage: ReviewStage) {
   const schedule = LIGHT_SCHEDULE[habit]?.review?.[stage];

@@ -29,8 +29,7 @@ export default function PhysicalCard({
   const canChange = cardChangeOpen(grants, 'life', now, zone);
   const open = (commitmentOccurrence(commitment, day) ||
     cardEntryGrantOpen(grants, 'life', commitment.id, day, now, zone, commitment.frequency)) &&
-    cardLogOpen(grants, 'life', commitment.id, day, now, zone,
-      Boolean(existing && existing.status !== 'draft'), commitment.frequency);
+    cardLogOpen(grants, 'life', commitment.id, day, now, zone, commitment.frequency);
   const intake = existing?.data.intakeMl ?? 0;
   const [goal, setGoal] = useState(String(commitment.water_target_ml));
   const [quality, setQuality] = useState(existing?.data.foodQuality ?? '');

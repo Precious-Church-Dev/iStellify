@@ -25,14 +25,14 @@ export default function LifeAdmin({ state, act }: { state: any; act: (body: any)
     {error && <p className="error" role="alert">{error}</p>}
     <section className="panel">
       <h2>StelliLife and daily streak policy</h2>
-      <p className="muted">Use approved fragment amounts. A zero amount records completion and streaks without awarding new fragments.</p>
+      <p className="muted">Completed cards earn at least 1 StelliFrag. On-time completion adds 1 StelliFrag.</p>
       {policy && <p className="fine-print">Policy version {policy.version} · Effective {policy.effective}</p>}
       <form key={policy?.version || 0} className="inline-form" onSubmit={(e) => save(e, 'lifePolicy')}>
-        <label>StelliLife fragments per completion<input name="base" type="number" min="0" max="10000" required defaultValue={policy?.base ?? 0} /></label>
-        <label>Fragments per daily streak milestone<input name="streak" type="number" min="0" max="10000" required defaultValue={policy?.streak ?? 0} /></label>
+        <label>StelliFrag per completion<input name="base" type="number" min="1" max="10000" required defaultValue={Math.max(1, policy?.base ?? 1)} /></label>
+        <label>StelliFrag per daily streak milestone<input name="streak" type="number" min="0" max="10000" required defaultValue={policy?.streak ?? 0} /></label>
         <label>StelliLife daily correction days<input name="dailyDays" type="number" min="0" max="1" required defaultValue={policy?.dailyDays ?? 0} /></label>
         <label>StelliLife weekly/monthly correction minutes<input name="periodMinutes" type="number" min="0" max="1440" required defaultValue={policy?.periodMinutes ?? 0} /></label>
-        <label className="check-card wide"><input name="calorieReward" type="checkbox" defaultChecked={policy?.calorieReward} />Approved iCCount completion rewards</label>
+        <label className="check-card wide"><input name="calorieReward" type="checkbox" defaultChecked={policy?.calorieReward} />Include iCCount in streak rewards</label>
         <button className="button primary" disabled={busy}>Save policy</button>
       </form>
     </section>

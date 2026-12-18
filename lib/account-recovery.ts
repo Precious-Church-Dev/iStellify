@@ -19,6 +19,7 @@ export async function recoveryAction(data: any): Promise<Response | null> {
       const member = matches[0],
         raw = token();
       await transaction(async (db: any) => {
+        await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [member.id]);
         await db.query(
           'UPDATE password_resets SET used_at=now() WHERE member_id=$1 AND used_at IS NULL',
           [member.id],
@@ -55,17 +56,22 @@ export async function recoveryAction(data: any): Promise<Response | null> {
     });
   }
   if (data.action === 'resetPassword') {
-    const raw = String(data.token || '');
+    const raw = String(data.token || '').trim();
     await throttle('reset-token:' + digest(raw), 5);
     const hash = await passwordHash(String(data.password || ''));
     await transaction(async (db: any) => {
+      const pending = (
+        await db.query('SELECT member_id FROM password_resets WHERE token_hash=$1', [digest(raw)])
+      ).rows[0];
+      if (!pending) throw new HttpError(400, 'This password reset code is invalid or expired.');
+      await db.query('SELECT id FROM members WHERE id=$1 FOR NO KEY UPDATE', [pending.member_id]);
       const r = (
         await db.query(
-          'SELECT member_id FROM password_resets WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',
+          'SELECT r.member_id FROM password_resets r JOIN members m ON m.id=r.member_id WHERE r.token_hash=$1 AND r.used_at IS NULL AND r.expires_at>now() AND m.active FOR UPDATE OF r',
           [digest(raw)],
         )
       ).rows[0];
-      if (!r) throw new HttpError(400, 'This password reset link is invalid or expired.');
+      if (!r) throw new HttpError(400, 'This password reset code is invalid or expired.');
       await db.query(
         'UPDATE members SET password_hash=$1,password_change_required=false WHERE id=$2',
         [hash, r.member_id],

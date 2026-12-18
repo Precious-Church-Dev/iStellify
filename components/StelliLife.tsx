@@ -128,7 +128,7 @@ export default function StelliLife({ state, date, now, onBaseline, act }: {
           </button>;
         })}
       </div> : <div className="life-period">
-        <p><strong>{period}</strong> · Due {lifeDeadline(current, date)} at {current.time} · {current.zone}</p>
+        <p><strong>{period}</strong> · Submit or correct through {lifeDeadline(current, date)} at 11:59:59 PM · {current.zone}</p>
         <p>{entry ? reviewLabel(entry) + ' · ' + entry.data.summary + ' · Recorded for ' + entry.data.actualOn :
           canLog(card, day, current) ? 'Incomplete' :
             card.paused ? 'Paused' : day > today || day < card.start ? 'Future' : 'Missed'}</p>

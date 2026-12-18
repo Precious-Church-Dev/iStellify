@@ -59,7 +59,8 @@ test('Saturday entries belong to the coming Sunday service', () => {
   assert.equal(cardPeriod('iRate', '2026-11-28'), '2026-11-29');
   assert.equal(cardPeriod('iRate', '2026-11-29'), '2026-11-29');
   assert.equal(submissionOpen('iRate', '2026-11-29', new Date('2026-11-28T23:59:59Z')), true);
-  assert.equal(submissionOpen('iRate', '2026-11-29', new Date('2026-11-29T00:00:00Z')), false);
+  assert.equal(submissionOpen('iRate', '2026-11-29', new Date('2026-11-29T15:59:59Z')), true);
+  assert.equal(submissionOpen('iRate', '2026-11-29', new Date('2026-11-29T16:00:00Z')), false);
   assert.equal(submissionOpen('iRate', '2026-11-29', new Date('2026-11-27T15:59:59Z')), false);
 });
 test('review windows open at cutoff and close at the exact end', () => {
@@ -68,12 +69,13 @@ test('review windows open at cutoff and close at the exact end', () => {
   assert.equal(reviewOpen('iRate', '2026-11-29', new Date('2026-11-29T00:30:00Z')), false);
   assert.equal(reviewOpen('iRead', '2026-11-29', new Date('2026-11-29T00:01:00Z')), false);
   assert.equal(submissionOpen('iNote', '2026-11-29', new Date('2026-11-29T11:59:59Z')), true);
-  assert.equal(submissionOpen('iNote', '2026-11-29', new Date('2026-11-29T12:00:00Z')), false);
+  assert.equal(submissionOpen('iNote', '2026-11-29', new Date('2026-11-29T12:00:00Z')), true);
 });
 test('monthly sharing uses the last Sunday including year and February boundaries', () => {
   assert.equal(lastSunday('2026-11'), '2026-11-29');
   assert.equal(lastSunday('2027-02'), '2027-02-28');
-  assert.equal(submissionOpen('iShare', '2026-11', new Date('2026-11-29T00:00:00Z')), false);
+  assert.equal(submissionOpen('iShare', '2026-11', new Date('2026-11-29T15:59:59Z')), true);
+  assert.equal(submissionOpen('iShare', '2026-11', new Date('2026-11-29T16:00:00Z')), false);
   assert.equal(submissionOpen('iShare', '2026-11', new Date('2026-11-28T23:59:59Z')), true);
   assert.equal(reviewOpen('iShare', '2026-11', new Date('2026-11-29T00:00:00Z')), true);
   assert.equal(reviewOpen('iShare', '2026-11', new Date('2026-11-29T03:59:59Z')), true);
@@ -81,21 +83,22 @@ test('monthly sharing uses the last Sunday including year and February boundarie
 });
 test('Sunday StelliLight submissions open and lock at the listed local times', () => {
   const period = '2026-11-29';
-  for (const [habit, start, end] of [
-    ['iPraise', '08:30', '20:00'],
-    ['iCare', '10:30', '20:00'],
-    ['iNote', '09:00', '20:00'],
-    ['iSpeak', '10:30', '20:00'],
+  for (const [habit, start] of [
+    ['iPraise', '08:30'],
+    ['iCare', '10:30'],
+    ['iNote', '09:00'],
+    ['iSpeak', '10:30'],
   ]) {
     const opens = new Date(period + 'T' + start + ':00+08:00');
-    const locks = new Date(period + 'T' + end + ':00+08:00');
+    const locks = new Date('2026-11-30T00:00:00+08:00');
     assert.equal(submissionOpen(habit, period, new Date(opens.getTime() - 1000)), false, habit);
     assert.equal(submissionOpen(habit, period, opens), true, habit);
     assert.equal(submissionOpen(habit, period, new Date(locks.getTime() - 1000)), true, habit);
     assert.equal(submissionOpen(habit, period, locks), false, habit);
   }
   assert.equal(submissionOpen('iTithes', period, new Date('2026-11-28T00:00:00+08:00')), true);
-  assert.equal(submissionOpen('iTithes', period, new Date('2026-11-29T08:00:00+08:00')), false);
+  assert.equal(submissionOpen('iTithes', period, new Date('2026-11-29T23:59:59+08:00')), true);
+  assert.equal(submissionOpen('iTithes', period, new Date('2026-11-30T00:00:00+08:00')), false);
 });
 test('review corrections and the iTithes audit handoff obey distinct boundaries', () => {
   const period = '2026-11-29';
