@@ -264,3 +264,10 @@ CREATE INDEX IF NOT EXISTS stelli_check_votes_group_period ON stelli_check_votes
 ALTER TABLE card_update_grants ADD COLUMN IF NOT EXISTS record_access TEXT CHECK(record_access IN ('current','range'));
 ALTER TABLE card_update_grants ADD COLUMN IF NOT EXISTS history_from DATE;
 ALTER TABLE card_update_grants ADD COLUMN IF NOT EXISTS history_through DATE;
+
+-- Serialize edits to the six-minister workspace across server instances.
+CREATE TABLE IF NOT EXISTS stelli_bip (
+  singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+  workspace JSONB NOT NULL DEFAULT '{"boards":[],"cards":[]}'::jsonb
+);
+INSERT INTO stelli_bip(singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;

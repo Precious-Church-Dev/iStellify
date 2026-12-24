@@ -1,4 +1,6 @@
 'use client';
+import StelliBIP from './StelliBIP';
+import { canUseBip } from '@/lib/bip';
 import { StelliCareBoard, StellAppoint } from './CareGroupActivities';
 import StelliCheck from './StelliCheck';
 import { CHECK_LABELS, type CheckSection } from '@/lib/stelli-check';
@@ -190,6 +192,7 @@ export default function MinistryModule({
         {error && <p className="error">{error}</p>}
       </section>
     );
+  const bip = module === 'church' && canUseBip(state.user.pcm);
   const tabs = module === 'care' ? careTabs : module === 'share' ? shareTabs : churchTabs,
     items = data.items.filter((i: any) => i.kind === tab),
     canPublish = data.publisher;
@@ -387,6 +390,7 @@ export default function MinistryModule({
               <button className={tab === 'careBoard' ? 'active' : ''} onClick={() => setTab('careBoard')}>StelliCareBoard</button>
               <button className={tab === 'appointments' ? 'active' : ''} onClick={() => setTab('appointments')}>StellAppoint</button>
             </>}
+            {bip && <button className={tab === 'bip' ? 'active' : ''} onClick={() => setTab('bip')}>StelliBIP</button>}
             {tabs.map(([key, name]) => (
               <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
                 {name}
@@ -616,7 +620,8 @@ export default function MinistryModule({
               {box('dates')}
             </section>}
           </>}
-          {!['home', 'wheel', 'testimony', 'task', 'dates', 'careBoard', 'careCheck', 'appointments'].includes(tab) && (
+          {bip && tab === 'bip' && <StelliBIP key={state.user.id} />}
+          {!['bip', 'home', 'wheel', 'testimony', 'task', 'dates', 'careBoard', 'careCheck', 'appointments'].includes(tab) && (
             <>
               <section className="panel">
                 <h2>{tabs.find((t) => t[0] === tab)?.[1] || 'Church goals'}</h2>

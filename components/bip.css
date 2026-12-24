@@ -1,0 +1,124 @@
+.bip,
+.bip fieldset {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bip fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.bip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+}
+.bip-row > input:not([type='checkbox']),
+.bip-row > label,
+.bip-row > select {
+  min-width: 0;
+  flex: 1 1 155px;
+  max-width: 100%;
+}
+.bip-row input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--green);
+}
+.bip-row button:not(.button) {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bip-paper {
+  padding: 16px;
+  background:
+    radial-gradient(#aabcb9 1px, transparent 1px) 0 0/18px 18px,
+    #eff5f4;
+  border-radius: 14px;
+  color: #183348;
+}
+.bip-notes,
+.bip-lanes {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.bip-notes > * {
+  padding: 16px;
+  border-radius: 3px 3px 18px 3px;
+  box-shadow: 0 5px 9px #18334816;
+}
+.bip article p {
+  white-space: pre-wrap;
+  color: inherit;
+}
+.bip-notes small {
+  color: #384858;
+}
+.bip .bip-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #18334844;
+  padding: 0;
+}
+.bip-dot[aria-pressed='true'] {
+  outline: 2px solid #183348;
+}
+.bip-lanes {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.bip-lanes section {
+  border-top: 4px solid;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 12px;
+  min-height: 150px;
+}
+.bip-lanes article,
+.bip-editor article {
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  margin: 12px 0;
+}
+.bip-open {
+  display: grid;
+  gap: 7px;
+  text-align: left;
+  width: 100%;
+  padding: 0 0 12px;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.bip-open strong {
+  font-size: 16px;
+}
+.bip-lanes select {
+  padding: 6px;
+  font-size: 12px;
+}
+.bip-editor {
+  max-width: 780px;
+  margin: auto;
+}
+@media (max-width: 1100px) {
+  .bip-lanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .bip-lanes {
+    grid-template-columns: 1fr;
+  }
+}
