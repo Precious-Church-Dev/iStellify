@@ -12,7 +12,15 @@ export const colors = {
 };
 export const stages = ['Backlog', 'In-progress', 'Done', 'On-Hold'];
 export const levels = ['StelliBook', 'StelliChap', 'StelliVerse'];
-export type Note = { id: string; body: string; color: keyof typeof colors; author: string };
+export const priorities = ['High', 'Medium', 'Low'];
+export type Note = {
+  reviewed?: boolean;
+  planned?: boolean;
+  id: string;
+  body: string;
+  color: keyof typeof colors;
+  author: string;
+};
 export type Board = { id: string; title: string; notes: Note[] };
 export const projectNames = [
   'Precious Project Book',
@@ -20,6 +28,7 @@ export const projectNames = [
   'Precious Project Verse',
 ];
 export type Card = {
+  priority?: string;
   reference?: string;
   plannedCompletion?: string;
   actualCompletion?: string;
@@ -107,12 +116,21 @@ export function updateBip(data: Bip, input: Record<string, unknown>, author: str
         color: choice(input.color, Object.keys(colors) as Note['color'][]),
       });
       break;
+    case 'editIdea':
+    case 'reviewed':
+    case 'planned':
     case 'remove':
     case 'color': {
       const note = board?.notes.find((n) => n.id === input.id);
       if (!board || !note) throw missing();
       if (input.action === 'remove') board.notes = board.notes.filter((n) => n !== note);
-      else note.color = choice(input.color, Object.keys(colors) as Note['color'][]);
+      else if (input.action === 'editIdea') {
+        if (note.body !== input.previous) throw missing();
+        note.body = field(input.body, 1500);
+      } else if (input.action === 'reviewed' || input.action === 'planned') {
+        if (typeof input.value !== 'boolean') throw new Invalid('Choose a valid idea status.');
+        note[input.action] = input.value;
+      } else note.color = choice(input.color, Object.keys(colors) as Note['color'][]);
       break;
     }
     case 'comment':
@@ -153,6 +171,7 @@ export function updateBip(data: Bip, input: Record<string, unknown>, author: str
       if (actualCompletion > churchDate())
         throw new Invalid('Actual completion cannot be in the future.');
       const values = {
+        priority: choice(input.priority ?? card?.priority ?? 'Medium', priorities),
         plannedCompletion: completionDay(input.plannedCompletion ?? card?.plannedCompletion),
         actualCompletion,
         hours:

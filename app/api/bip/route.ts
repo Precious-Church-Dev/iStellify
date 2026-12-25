@@ -48,4 +48,9 @@ async function handle(req: Request) {
     );
   }
 }
-export { handle as GET, handle as POST };
+async function endpoint(req: Request) {
+  const response = await handle(req);
+  response.headers.set('X-StelliBIP-Version', '2');
+  return response;
+}
+export { endpoint as GET, endpoint as POST };

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import {
+  priorities,
   projectNames,
   colors,
   levels,
@@ -49,6 +50,9 @@ export default function StelliBIP() {
   const [data, setData] = useState<Workspace>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [editing, setEditing] = useState<Note & { original: string }>(),
+    [fromIdea, setFromIdea] = useState(false),
+    [previous, setPrevious] = useState<boolean>(),
     [plan, setPlan] = useState(false),
     [selected, select] = useState(''),
     [color, setColor] = useState<Note['color']>('Honey'),
@@ -71,6 +75,7 @@ export default function StelliBIP() {
       if ([401, 403].includes(res.status)) {
         setData(undefined);
         edit(undefined);
+        setFromIdea(false);
       }
       const result = await res.json();
       if (!res.ok) throw new Error(result.error);
@@ -95,6 +100,21 @@ export default function StelliBIP() {
   function patch(changes: Partial<Card>) {
     if (draft) edit({ ...draft, ...changes });
   }
+  function switchBoard(next: boolean) {
+    if (next === plan) return;
+    setPrevious(plan);
+    setPlan(next);
+    setError('');
+  }
+  function back() {
+    if (draft) {
+      if (!confirm('Leave this card and discard unsaved edits?')) return;
+      edit(undefined);
+      if (fromIdea) setPlan(false);
+      setFromIdea(false);
+    } else if (previous !== undefined) switchBoard(previous);
+    setError('');
+  }
   function move(card: Card, status: string) {
     if (!busy && status !== card.status)
       void send({ action: 'status', id: card.id, version: card.version, status });
@@ -107,17 +127,23 @@ export default function StelliBIP() {
             <small>MINISTERS / StelliBIP</small>
             <h2>{plan ? 'StelliPlan' : 'Stelli Brainstorming Ideas'}</h2>
           </div>
+          {(draft || previous !== undefined) && (
+            <button className="button secondary" onClick={back}>
+              ← Back to{' '}
+              {draft ? (fromIdea ? 'StelliBI' : 'StelliP') : previous ? 'StelliP' : 'StelliBI'}
+            </button>
+          )}
           {!draft && (
             <>
               <button
                 className={'button ' + (plan ? 'secondary' : '')}
-                onClick={() => setPlan(false)}
+                onClick={() => switchBoard(false)}
               >
                 StelliBI
               </button>
               <button
                 className={'button ' + (!plan ? 'secondary' : '')}
-                onClick={() => setPlan(true)}
+                onClick={() => switchBoard(true)}
               >
                 StelliP · StelliPlan
               </button>
@@ -221,7 +247,72 @@ export default function StelliBIP() {
                   {board.notes.map((n) => (
                     <article key={n.id} style={{ background: colors[n.color] }}>
                       <small>{name(n.author)}</small>
-                      <p>{n.body}</p>
+                      {editing?.id === n.id ? (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (
+                              await send({
+                                action: 'editIdea',
+                                board: board.id,
+                                id: n.id,
+                                previous: editing.original,
+                                body: new FormData(e.currentTarget).get('body'),
+                              })
+                            )
+                              setEditing(undefined);
+                          }}
+                        >
+                          <textarea
+                            required
+                            name="body"
+                            aria-label="Edit idea"
+                            rows={5}
+                            maxLength={1500}
+                            value={editing.body}
+                            onChange={(e) => setEditing({ ...editing, body: e.target.value })}
+                          />
+                          <div className="bip-row">
+                            <button className="button">Save idea</button>
+                            <button type="button" onClick={() => setEditing(undefined)}>
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <p>{n.body}</p>
+                          <button
+                            className="button secondary"
+                            onClick={() => setEditing({ ...n, original: n.body })}
+                          >
+                            Edit idea
+                          </button>
+                        </>
+                      )}
+                      <div className="bip-row">
+                        {(['reviewed', 'planned'] as const).map((key) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className="bip-toggle"
+                            role="switch"
+                            aria-label={key === 'reviewed' ? 'Reviewed' : 'Planned'}
+                            aria-checked={!!n[key]}
+                            onClick={() =>
+                              send({ action: key, id: n.id, board: board.id, value: !n[key] })
+                            }
+                          >
+                            {key === 'reviewed'
+                              ? n.reviewed
+                                ? 'Reviewed'
+                                : 'To Review'
+                              : n.planned
+                                ? 'Planned'
+                                : 'Ideation'}
+                          </button>
+                        ))}
+                      </div>
                       <Palette
                         value={n.color}
                         onChange={(color) =>
@@ -231,7 +322,8 @@ export default function StelliBIP() {
                       <div className="bip-row">
                         <button
                           onClick={() => {
-                            setPlan(true);
+                            setFromIdea(true);
+                            switchBoard(true);
                             filterBy('');
                             edit({
                               ...blank,
@@ -308,6 +400,9 @@ export default function StelliBIP() {
                             {c.parent && ' / ' + cards.find((p) => p.id === c.parent)?.title}
                           </small>
                           <strong>{c.title}</strong>
+                          <span className="bip-priority" data-priority={c.priority ?? 'Medium'}>
+                            {c.priority ?? 'Medium'} priority
+                          </span>
                           {c.plannedCompletion && <span>Planned · {c.plannedCompletion}</span>}
                           {c.actualCompletion && <span>Completed · {c.actualCompletion}</span>}
                           {c.hours != null && <span>{c.hours} h worked</span>}
@@ -358,6 +453,7 @@ export default function StelliBIP() {
                 const { comments, ...fields } = draft;
                 if (await send({ action: 'save', ...fields })) {
                   edit(undefined);
+                  setFromIdea(false);
                   filterBy('');
                 }
               }}
@@ -421,6 +517,18 @@ export default function StelliBIP() {
                   </select>
                 </label>
                 <label>
+                  Priority
+                  <select
+                    value={draft.priority ?? 'Medium'}
+                    onChange={(e) => patch({ priority: e.target.value })}
+                  >
+                    {priorities.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {' '}
                   Status
                   <select
                     value={draft.status}
@@ -543,6 +651,7 @@ export default function StelliBIP() {
                   className="button secondary"
                   onClick={() => {
                     edit(undefined);
+                    setFromIdea(false);
                     setError('');
                   }}
                 >

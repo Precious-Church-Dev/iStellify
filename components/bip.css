@@ -122,3 +122,35 @@
     grid-template-columns: 1fr;
   }
 }
+.bip-row button.bip-toggle,
+.bip-priority {
+  background: #ffffffb0;
+  border-radius: 16px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  width: fit-content;
+}
+.bip-row button.bip-toggle:before {
+  content: '○ ';
+  font-weight: bold;
+}
+.bip-row button.bip-toggle[aria-checked='true'] {
+  background: #175348;
+  color: white;
+}
+.bip-row button.bip-toggle[aria-checked='true']:before {
+  content: '✓ ';
+}
+.bip-priority {
+  background: #fff0cd;
+  color: #754500;
+}
+.bip-priority[data-priority='High'] {
+  background: #ffe1dc;
+  color: #912c21;
+}
+.bip-priority[data-priority='Low'] {
+  background: #daf1e8;
+  color: #185548;
+}

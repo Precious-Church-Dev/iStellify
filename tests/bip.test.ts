@@ -151,3 +151,51 @@ test('Planned dates, actual completion, reopening and fractional hours', () => {
     assert.equal(c.hours, 0);
   }
 });
+
+test('Idea edits protect concurrent changes and preserve independent toggles', () => {
+  const d: Bip = { boards: [], cards: [] };
+  updateBip(d, { action: 'board', title: 'Test' }, actor);
+  const board = d.boards[0].id;
+  updateBip(d, { action: 'note', board, body: 'Old', color: 'Mint' }, actor);
+  const note = d.boards[0].notes[0],
+    id = note.id;
+  for (const action of ['reviewed', 'planned'])
+    updateBip(d, { action, board, id, value: true }, actor);
+  const edit = { action: 'editIdea', board, id, previous: 'Old', body: 'New' };
+  updateBip(d, edit, 'PCM0003');
+  assert.throws(() => updateBip(d, edit, actor), Invalid);
+  assert.equal(note.body, 'New');
+  assert.equal(note.author, actor);
+  assert.equal(note.reviewed, true);
+  updateBip(d, { action: 'reviewed', board, id, value: false }, actor);
+  assert.equal(note.reviewed, false);
+  assert.equal(note.planned, true);
+});
+test('Planning priority defaults to Medium and accepts only High, Medium, Low', () => {
+  const d: Bip = { boards: [], cards: [] };
+  updateBip(
+    d,
+    {
+      action: 'save',
+      id: '',
+      level: 'StelliBook',
+      parent: '',
+      title: 'Test',
+      description: '',
+      status: 'Backlog',
+      assignee: '',
+      checklist: [],
+    },
+    actor,
+  );
+  const card = d.cards[0];
+  assert.equal(card.priority, 'Medium');
+  for (const priority of ['High', 'Low', 'Medium']) {
+    updateBip(d, { action: 'save', ...card, priority }, actor);
+    assert.equal(card.priority, priority);
+  }
+  assert.throws(
+    () => updateBip(d, { action: 'save', ...card, priority: 'Unknown' }, actor),
+    Invalid,
+  );
+});
