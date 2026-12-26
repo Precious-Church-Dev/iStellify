@@ -59,7 +59,8 @@ import {
   LockKeyhole,
   Moon,
 } from 'lucide-react';
-import { DAILY, WEEKLY, MONTHLY, hasGroupTithesAudit, isChurchTithesAuditor, periodFor, weekStart } from '@/lib/domain';
+import { huddleRelease } from '@/lib/ishare';
+import { churchDate, DAILY, WEEKLY, MONTHLY, hasGroupTithesAudit, isChurchTithesAuditor, periodFor, weekStart } from '@/lib/domain';
 import HabitForm from './HabitForm';
 import Mascot from './Mascot';
 import Brand from './Brand';
@@ -167,6 +168,8 @@ function SimpleForm({
   );
 }
 export default function Workspace() {
+  const [questionCard, setQuestionCard] = useState('iSpeak');
+  const [questionDate, setQuestionDate] = useState('');
   const [state, setState] = useState<any>(null),
     [view, setView] = useState('home'),
     [checkSection, setCheckSection] = useState<CheckSection>('care'),
@@ -1082,15 +1085,16 @@ export default function Workspace() {
               {adminTab === 'questions' && s.admin && (
                 <section className="panel">
                   <h2>Publish card questions</h2>
-                  <SimpleForm label="Publish question" onSubmit={(values) =>
+                  <SimpleForm label={questionCard === 'iShare' && huddleRelease((questionDate || churchDate()).slice(0, 7)) > churchDate() ? 'Schedule question' : 'Publish question'} onSubmit={(values) =>
                     act({ action: 'question', ...values })}>
                     <label>Card
-                      <select name="card">
+                      <select name="card" value={questionCard} onChange={e => setQuestionCard(e.target.value)}>
                         <option value="iSpeak">iSpeak weekly question</option>
                         <option value="iShare">iShare monthly Huddle question</option>
                       </select>
                     </label>
-                    <label>Any date in the target period <input type="date" name="date" defaultValue={s.today} required /></label>
+                    <label>Any date in the target period <input type="date" name="date" value={questionDate || churchDate()} onChange={e => setQuestionDate(e.target.value)} required /></label>
+                    {questionCard === 'iShare' && <p>Members can answer starting Saturday, {huddleRelease((questionDate || churchDate()).slice(0, 7))}, at midnight Manila time. Questions saved after that time appear immediately.</p>}
                     <label>Question <textarea name="question" maxLength={4000} required /></label>
                   </SimpleForm>
                 </section>

@@ -1,4 +1,4 @@
-import { lastSunday } from './cards.ts';
+import { addDays, lastSunday } from './cards.ts';
 
 export const huddleAttendance = ['Attended Online', 'Attended On-Site', 'Absent'];
 export const huddleReasons = ['Medical', 'Academic', 'Crisis', 'Other'];
@@ -44,4 +44,12 @@ export function huddleError(
     (!draft && !data.reflection.trim())
   )
     return 'Enter a reflection of up to 12,000 characters.';
+}
+
+export function huddleRelease(month: string) {
+  return addDays(lastSunday(month), -1);
+}
+
+export function visibleHuddle<T>(question: T, month: string, today: string) {
+  return today >= huddleRelease(month) ? question : null;
 }

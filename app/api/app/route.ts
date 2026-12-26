@@ -1,4 +1,4 @@
-import { huddleError } from '@/lib/ishare';
+import { huddleError, huddleRelease, visibleHuddle } from '@/lib/ishare';
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
 import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
@@ -246,7 +246,7 @@ export async function GET(req: Request) {
           'question:' + cardPeriod('iSpeak', day),
         ])
       )[0]?.value || null;
-    const huddleQuestion = (await run('SELECT value FROM settings WHERE key=$1', [
+    const scheduledHuddle = (await run('SELECT value FROM settings WHERE key=$1', [
       'huddle:' + cardPeriod('iShare', day),
     ]))[0]?.value || null;
     const admin = isAdmin(user)
@@ -285,7 +285,7 @@ export async function GET(req: Request) {
       life: await lifeSnapshot(subject.id, today, subject.id === user.id && subject.tag !== 'StelliKids'),
       iBlocks: await loadIBlocks(subject.id),
       question,
-      huddleQuestion,
+      huddleQuestion: visibleHuddle(scheduledHuddle, day.slice(0, 7), churchDate()),
       digitalINote: Boolean((await run('SELECT digital_inote FROM members WHERE id=$1', [subject.id]))[0]?.digital_inote),
       admin: admin
         ? {
@@ -532,7 +532,8 @@ export async function POST(req: Request) {
         )
       )[0];
       if (habit === 'iShare') {
-        const question = (await run('SELECT value FROM settings WHERE key=$1', ['huddle:' + period]))[0]?.value;
+        const scheduled = (await run('SELECT value FROM settings WHERE key=$1', ['huddle:' + period]))[0]?.value;
+        const question = visibleHuddle(scheduled, period, today);
         if (data.questionVersion !== question?.publishedAt)
           fail('The Sharing Huddle question changed. Copy your answer and reload the card.', 409);
         delete data.questionVersion;
@@ -1145,6 +1146,7 @@ export async function POST(req: Request) {
       const question = String(b.question || '').trim();
       if (!validDay(day) || !question || question.length > 4000) fail('Enter a date and a question up to 4,000 characters.');
       const period = cardPeriod(card, day);
+      const release = card === 'iShare' ? huddleRelease(period) : null;
       if (skippedSpeak(card, period)) fail('iSpeak is closed on the last Sunday of each month.');
       await query(
         'INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -1157,7 +1159,9 @@ export async function POST(req: Request) {
         ],
       );
       await audit(u.id, 'question.publish', period, { card });
-      return Response.json({ ok: true, message: 'Question published.' });
+      return Response.json({ ok: true, message: release && today < release
+        ? 'Question scheduled for ' + release + ' at midnight (Manila time).'
+        : 'Question published.' });
     }
     if (!isAdmin(u)) fail('Administrator permission required.', 403);
     if (b.action === 'unlockPeriod') {

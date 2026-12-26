@@ -4,7 +4,7 @@ import { cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import { useEffect, useState } from 'react';
 import { X, Clock3, Check } from 'lucide-react';
-import { huddleAttendance, huddleReasons } from '@/lib/ishare';
+import { huddleRelease, huddleAttendance, huddleReasons } from '@/lib/ishare';
 import { lastSunday, localClock, cardPeriod, hasTemporaryLightAccess } from '@/lib/cards';
 import {
   cardIBlock,
@@ -239,7 +239,37 @@ export default function HabitForm({
             <p className="review-answer"><strong>Auditor feedback</strong> {existing.correction_feedback}</p>
           )}
           <fieldset className="card-form-fields" disabled={!editable}>
-            <div className="card-phase">
+            {habit === 'iShare' ? <>
+              <section className="card-phase" aria-label="iAct 1 · Sharing Attempt">
+                <aside>iAct 1</aside>
+                <div>
+                  <h3>Sharing Attempt</h3>
+                  <SharingAttempts data={d} />
+                </div>
+              </section>
+              <section className="card-phase" aria-label="iAct 2 · Sharing Huddle Question">
+                <aside>iAct 2</aside>
+                <div>
+                  <h3>Sharing Huddle Question</h3>
+                  <p className="muted">Question opens Saturday, {huddleRelease(period)} (Manila time). No sharing attempt required.</p>
+                      {posted ? <>
+                        <p className="question">{posted.text}</p>
+                        <label>Reflection format
+                          <select value={answerMode} disabled={uploading} onChange={e => setAnswerMode(e.target.value)}>
+                            <option value="digital">Digital answer</option>
+                            <option value="written">Written answer (picture)</option>
+                          </select>
+                        </label>
+                        {answerMode === 'digital' ? <label>Reflection
+                          <textarea rows={5} name="reflection" maxLength={12000} value={reflection}
+                            onChange={e => setReflection(e.target.value)} required />
+                        </label> : <CardAttachment habit={habit} subject={subject} disabled={busy || !editable}
+                          attachments={attachments} onChange={setAttachments} onUploading={setUploading}
+                          label="Upload a picture of your written reflection" required />}
+                      </> : <p className="muted">This month’s question is not available yet. Reopen the card after publication.</p>}
+                </div>
+              </section>
+            </> : <div className="card-phase">
               <aside>iAct</aside>
               <div>
                 <div className="ibal-label">
@@ -590,32 +620,6 @@ export default function HabitForm({
                     </label>
                   </>
                 )}
-                {habit === 'iShare' && (
-                  <>
-                    <fieldset>
-                      <legend>iAct 1 · Sharing Attempt</legend>
-                      <SharingAttempts data={d} />
-                    </fieldset>
-                    <fieldset>
-                      <legend>iAct 2 · Sharing Huddle Question</legend>
-                      {posted ? <>
-                        <p className="question">{posted.text}</p>
-                        <label>Reflection format
-                          <select value={answerMode} disabled={uploading} onChange={e => setAnswerMode(e.target.value)}>
-                            <option value="digital">Digital answer</option>
-                            <option value="written">Written answer (picture)</option>
-                          </select>
-                        </label>
-                        {answerMode === 'digital' ? <label>Reflection
-                          <textarea rows={5} name="reflection" maxLength={12000} value={reflection}
-                            onChange={e => setReflection(e.target.value)} required />
-                        </label> : <CardAttachment habit={habit} subject={subject} disabled={busy || !editable}
-                          attachments={attachments} onChange={setAttachments} onUploading={setUploading}
-                          label="Upload a picture of your written reflection" required />}
-                      </> : <p className="muted">You can answer here once an admin posts this month’s question.</p>}
-                    </fieldset>
-                  </>
-                )}
                 {![
                   'iRead',
                   'iPray',
@@ -639,7 +643,7 @@ export default function HabitForm({
                   </>
                 )}
               </div>
-            </div>
+            </div>}
             <div className="card-phase">
               <aside>iLog</aside>
               <div>

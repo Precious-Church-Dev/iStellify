@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { huddleError } from '../lib/ishare.ts';
+import { churchDate } from '../lib/domain.ts';
+import { huddleError, huddleRelease, visibleHuddle } from '../lib/ishare.ts';
 import { UPLOAD_CARDS } from '../lib/upload-destinations.ts';
 
 const today = '2027-02-28';
@@ -35,4 +36,25 @@ test('Only published questions accept digital or photo reflections', () => {
   assert.ok(check(written));
   assert.ok(check(written, 1, false));
   assert.equal(check(written, 1), undefined);
+});
+
+test('Scheduled questions open at midnight Manila time on the Saturday before the final Sunday', () => {
+  const q = { text: 'Reflect' };
+  for (const saturday of ['2026-12-26', '2027-01-30', '2027-02-27', '2028-02-26', '2027-03-27']) {
+    const month = saturday.slice(0, 7);
+    assert.equal(huddleRelease(month), saturday);
+    const start = new Date(saturday + 'T00:00:00+08:00');
+    assert.equal(visibleHuddle(q, month, churchDate(new Date(+start - 1))), null);
+    assert.equal(visibleHuddle(q, month, churchDate(start)), q);
+    assert.equal(visibleHuddle(q, month, churchDate(new Date(+start + 86400000))), q);
+  }
+});
+test('The monthly reflection and attendance do not depend on sharing attempts', () => {
+  assert.equal(check({ ...base, sharingAttempts: [] }), undefined);
+  assert.equal(
+    check({ ...base, sharingAttempts: [], answerMode: 'written', reflection: '' }, 1),
+    undefined,
+  );
+  assert.ok(check({ ...base, sharingAttempts: [], reflection: '' }));
+  assert.ok(check({ ...base, sharingAttempts: [], attendance: '' }));
 });
