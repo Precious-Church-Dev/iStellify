@@ -21,7 +21,7 @@ import { Coach, ChurchCalendar, ReviewDashboard, UnlockQueue, NudgePanel } from 
 import {
   REVIEW_STAGE_LABELS,
   canDecideReview,
-  cardPeriod,
+  skippedSpeak, cardPeriod,
   lightScheduleDescription,
   lightMemberUnlockActive,
   localClock,
@@ -480,10 +480,12 @@ export default function Workspace() {
   }) => {
     const log = entry(habit, frequency),
       Icon = icons[habit] || Leaf,
+      skipped = skippedSpeak(habit, cardPeriod(habit, activeDate, frequency)),
       schedule = lightScheduleDescription(habit),
       streak = s.life?.lightStreaks?.[habit];
     return (
       <button
+        disabled={skipped && !log}
         className={'habit-card ' + (log && log.status !== 'draft' ? 'completed' : '')}
         onClick={() => openHabit(habit, title, frequency)}
       >
@@ -509,7 +511,7 @@ export default function Workspace() {
           {streak && <small className="life-streak-label">Streak {streak.current} · Best {streak.longest} · Next in {streak.next} days</small>}
         </div>
         <div className="habit-bottom">
-          {log ? <Badge status={log.status} /> : <span className="muted">Ready when you are</span>}
+          {log ? <Badge status={log.status} /> : <span className="muted">{skipped ? 'No iSpeak on the last Sunday' : 'Ready when you are'}</span>}
           <ArrowRight size={16} />
         </div>
       </button>

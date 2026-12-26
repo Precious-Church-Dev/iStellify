@@ -1,3 +1,4 @@
+import { cardLogOpen } from '../lib/card-update-policy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -23,8 +24,8 @@ test('the temporary StelliLight unlock is scoped to November 30–December 5 Tai
   const last = new Date('2026-12-05T23:59:59+08:00');
   const close = new Date('2026-12-06T00:00:00+08:00');
   for (const habit of hashableHabits) {
-    assert.equal(hasTemporaryLightAccess(habit, '2026-11-30', start, zone), true, habit);
-    assert.equal(memberSubmissionOpen(habit, '2026-11-30', last, zone), true, habit);
+    assert.equal(hasTemporaryLightAccess(habit, '2026-11-30', start, zone), habit !== 'iSpeak', habit);
+    assert.equal(memberSubmissionOpen(habit, '2026-11-30', last, zone), habit !== 'iSpeak', habit);
     assert.equal(hasTemporaryLightAccess(habit, '2026-12-05', close, zone), false, habit);
   }
   assert.equal(hasTemporaryLightAccess('iRead', '2026-11-30', new Date(+start - 1000), zone), false);
@@ -87,7 +88,7 @@ test('Sunday StelliLight submissions open and lock at the listed local times', (
     ['iPraise', '08:30'],
     ['iCare', '10:30'],
     ['iNote', '09:00'],
-    ['iSpeak', '10:30'],
+
   ]) {
     const opens = new Date(period + 'T' + start + ':00+08:00');
     const locks = new Date('2026-11-30T00:00:00+08:00');
@@ -165,4 +166,16 @@ test('iTithes group audit reopens only for the December 13 reporting week', () =
   assert.equal(canDecideReview({ ...giving, period: '2026-12-20' }, 'groupAuditor', at('2026-12-20T18:00:00')), false);
   assert.equal(canDecideReview({ ...giving, review_decisions: { churchAuditor: 'confirmed' } }, 'groupAuditor', at('2026-12-13T19:17:00')), false);
   assert.equal(canDecideReview(giving, 'churchAuditor', at('2026-12-13T19:17:00')), false);
+});
+
+test('iSpeak skips four- and five-Sunday month endings, including unlocks', () => {
+  for (const day of ['2026-02-22', '2026-11-29', '2026-12-27', '2027-01-31']) {
+    const now = new Date(day + 'T11:00:00+08:00');
+    assert.equal(submissionOpen('iSpeak', day, now), false);
+    assert.equal(cardLogOpen([], 'light', 'iSpeak', day, now, 'Asia/Manila'), false);
+    assert.equal(submissionOpen('iCare', day, now), true);
+  }
+  const regular = '2026-11-22';
+  assert.equal(submissionOpen('iSpeak', regular, new Date(regular + 'T10:29:59+08:00')), false);
+  assert.equal(submissionOpen('iSpeak', regular, new Date(regular + 'T10:30:00+08:00')), true);
 });

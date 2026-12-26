@@ -1,6 +1,6 @@
 import { BSM_FIELDS } from './prd223';
 import { cardAttachmentIds } from './card-attachments';
-import { addDays, reviewPhase } from './cards';
+import { skippedSpeak, addDays, reviewPhase } from './cards';
 import { saveDriveAttachment } from './drive-storage';
 import { STELLI_SEEN_UPLOAD, uploadDestinationKey } from './upload-destinations';
 import { attachmentMime } from './upload-policy';
@@ -121,7 +121,7 @@ export async function activitySnapshot(
     [itemKey(vote.member_id, vote.habit), vote] as const));
   const now = new Date();
   const rows = members.flatMap(({ id, pcm, name, access }) =>
-    CHECK_ACTIVITIES[section].map((habit) => {
+    CHECK_ACTIVITIES[section].filter(habit => !skippedSpeak(habit, period) || entriesByItem.has(itemKey(id, habit))).map((habit) => {
       const key = itemKey(id, habit);
       const entries = entriesByItem.get(key) ?? [];
       const vote = votesByItem.get(key);

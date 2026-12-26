@@ -1,5 +1,5 @@
 import { iBlockWindowOpen } from './card-blocks.ts';
-import { cardPeriod, localClock, memberSubmissionOpen, scheduled } from './cards.ts';
+import { skippedSpeak, cardPeriod, localClock, memberSubmissionOpen, scheduled } from './cards.ts';
 
 export const CARD_TYPES = ['light', 'life'] as const;
 export type CardType = typeof CARD_TYPES[number];
@@ -48,6 +48,7 @@ export function cardEntryChangeOpen(
   grants: CardUpdateGrant[] | undefined, type: CardType, habit: string, day: string, now: Date,
   zone: string, frequency?: string,
 ) {
+  if (skippedSpeak(habit, cardPeriod(habit, day))) return false;
   const today = localClock(now, zone).day;
   const currentPeriod = cardPeriod(habit, day, frequency) === cardPeriod(habit, today, frequency);
   return activityRecordChangeOpen(grants, type, day, today, currentPeriod, now, zone);
@@ -57,6 +58,7 @@ export function cardEntryGrantOpen(
   grants: CardUpdateGrant[] | undefined, type: CardType, habit: string, day: string, now: Date,
   zone: string, frequency?: string,
 ) {
+  if (skippedSpeak(habit, cardPeriod(habit, day))) return false;
   const today = localClock(now, zone).day;
   return activityRecordGrantOpen(grants, type, day, today,
     cardPeriod(habit, day, frequency) === cardPeriod(habit, today, frequency), now);

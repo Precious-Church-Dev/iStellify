@@ -1,3 +1,4 @@
+import { applyHuddles } from './huddles-dec2026.mjs';
 import { migrate, database, query, transaction } from '../lib/db.mjs';
 import { submissionStars } from '../lib/card-blocks.ts';
 import { FCG_CARE_CODE_PATTERN, SERVANT_VERIFIED_CARDS } from '../lib/prd223.ts';
@@ -74,6 +75,7 @@ for (const { id } of affected) {
     await syncBackfillTotal(db, id);
   });
 }
+await transaction(applyHuddles);
 console.log('Database schema ready.');
 const db = await database();
 if (db.end) await db.end();

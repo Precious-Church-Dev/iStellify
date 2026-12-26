@@ -42,7 +42,7 @@ import {
 } from '@/lib/card-blocks';
 import {
   addDays,
-  cardPeriod,
+  skippedSpeak, cardPeriod,
   localClock,
   submissionOpen,
   canDecideReview,
@@ -523,6 +523,7 @@ export async function POST(req: Request) {
         frequency = commitment.frequency;
       }
       const period = cardPeriod(habit, day, frequency);
+      if (skippedSpeak(habit, period)) fail('iSpeak is closed on the last Sunday of each month.');
       const grace = (
         await run(
           "SELECT * FROM unlock_requests WHERE member_id=$1 AND habit=$2 AND period=$3 AND status='approved' AND expires_at>now()",
@@ -1132,6 +1133,7 @@ export async function POST(req: Request) {
       const question = String(b.question || '').trim();
       if (!validDay(day) || !question || question.length > 4000) fail('Enter a date and a question up to 4,000 characters.');
       const period = cardPeriod(card, day);
+      if (skippedSpeak(card, period)) fail('iSpeak is closed on the last Sunday of each month.');
       await query(
         'INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
         [

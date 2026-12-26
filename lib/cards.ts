@@ -66,6 +66,9 @@ export function lastSunday(month: string) {
   d.setUTCMonth(d.getUTCMonth() + 1, 0);
   return addDays(d.toISOString().slice(0, 10), -d.getUTCDay());
 }
+export function skippedSpeak(habit: string, period: string) {
+  return habit === 'iSpeak' && period === lastSunday(period.slice(0, 7));
+}
 // Weekly cards belong to the Sunday service, including the preceding Saturday submission window.
 export function cardPeriod(habit: string, day: string, frequency?: string) {
   if (['iRead', 'iPray'].includes(habit) || frequency === 'daily') return day;
@@ -119,6 +122,7 @@ export function lightMemberUnlockActive(now: Date) {
 }
 
 export function hasTemporaryLightAccess(habit: string, day: string, now: Date, zone: string) {
+  if (skippedSpeak(habit, cardPeriod(habit, day))) return false;
   return Boolean(LIGHT_SCHEDULE[habit]?.member) &&
     day >= lightUnlockStart && day <= lightUnlockEnd && lightMemberUnlockActive(now) &&
     day <= localClock(now, zone).day;
@@ -136,6 +140,7 @@ export function submissionOpen(
   frequency?: string,
 ) {
   const c = localClock(now, zone);
+  if (skippedSpeak(habit, period)) return false;
   const schedule = LIGHT_SCHEDULE[habit]?.member;
   if (schedule?.day === 'daily' || frequency === 'daily') return period === c.day;
   if (schedule) {
@@ -230,7 +235,7 @@ export function lightScheduleDescription(habit: string) {
     };
   const start = (member.day === 'saturday' ? 'Saturday ' : 'Sunday ') + timeLabel(member.start);
   const end = (member.day === 'saturday' ? 'Sunday ' : '') + '11:59:59 PM';
-  return { window: start + '–' + end, lock: 'After 11:59:59 PM on Sunday' };
+  return { window: start + '–' + end + (habit === 'iSpeak' ? ' except the last Sunday of each month' : ''), lock: 'After 11:59:59 PM on Sunday' };
 }
 export function reviewScheduleDescription(habit: string, stage: ReviewStage) {
   const schedule = LIGHT_SCHEDULE[habit]?.review?.[stage];
