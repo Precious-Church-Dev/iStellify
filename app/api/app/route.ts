@@ -1,3 +1,4 @@
+import { huddleError } from '@/lib/ishare';
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
 import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
@@ -530,6 +531,20 @@ export async function POST(req: Request) {
           [subject.id, habit, period],
         )
       )[0];
+      if (habit === 'iShare') {
+        const question = (await run('SELECT value FROM settings WHERE key=$1', ['huddle:' + period]))[0]?.value;
+        if (data.questionVersion !== question?.publishedAt)
+          fail('The Sharing Huddle question changed. Copy your answer and reload the card.', 409);
+        delete data.questionVersion;
+        delete data.huddleQuestion;
+        if (question) data.huddleQuestion = question;
+        const error = huddleError(data, period, localToday, Boolean(question), attachmentIds.length, Boolean(b.draft));
+        if (error) fail(error);
+        if (!question) delete data.answerMode;
+        if (data.answerMode === 'written') delete data.reflection;
+        if (data.attendance !== 'Absent') delete data.reason;
+        if (data.reason !== 'Other') delete data.absenceDetails;
+      }
       if (subject.tag === 'StelliKids' && !childCard(habit) && builtInCard(habit))
         fail('This activity is not enabled for children in the pilot.');
       if (!b.draft) {
@@ -605,11 +620,6 @@ export async function POST(req: Request) {
               fail('Record the sharee details, strategy, and outcome for each attempt.');
           }
           data.attempts = data.sharingAttempts.length;
-          if (!['Yes', 'No'].includes(data.attendance)) fail('Record monthly huddle attendance.');
-          if (String(data.reflection || '').length > 12000) fail('Keep the reflection under 12,000 characters.');
-          const huddle = (await run('SELECT value FROM settings WHERE key=$1', ['huddle:' + period]))[0]?.value;
-          if (huddle && !String(data.reflection || '').trim()) fail('Answer the published Huddle question.');
-          if (huddle) data.huddleQuestion = huddle;
         }
         if (habit === 'iTithes') {
           try {
@@ -797,6 +807,8 @@ export async function POST(req: Request) {
             (attachment.upload_habit && attachment.upload_habit !== habit)
           )
             fail('Attachment is unavailable for this card.');
+          if (habit === 'iShare' && !['image/jpeg','image/png','image/webp','image/heic'].includes(attachment.mime))
+            fail('Upload a picture of your written reflection.');
           if (
             !b.draft &&
             attachmentRequirement(habit, data) &&

@@ -4,7 +4,8 @@ import { cardEntryChangeOpen, cardLogOpen } from '@/lib/card-update-policy';
 import { cardAttachmentIds } from '@/lib/card-attachments';
 import { useEffect, useState } from 'react';
 import { X, Clock3, Check } from 'lucide-react';
-import { cardPeriod, hasTemporaryLightAccess } from '@/lib/cards';
+import { huddleAttendance, huddleReasons } from '@/lib/ishare';
+import { lastSunday, localClock, cardPeriod, hasTemporaryLightAccess } from '@/lib/cards';
 import {
   cardIBlock,
   cardWasAbsent,
@@ -73,7 +74,7 @@ export default function HabitForm({
         : 'written',
     ),
     [answerMode, setAnswerMode] = useState(
-      existing?.data?.answerMode ||
+      existing?.data?.answerMode || (habit === 'iShare' && existing?.data?.reflection ? 'digital' : '') ||
         (cardAttachmentIds(existing?.data).length && !existing?.data?.answer ? 'written' : 'digital'),
     ),
     [method, setMethod] = useState(existing?.data?.method || 'Cash'),
@@ -104,6 +105,11 @@ export default function HabitForm({
         Date.parse(r.expires_at) > Date.now(),
     );
   const d = existing?.data || {};
+  const [absenceReason, setAbsenceReason] = useState(d.reason || '');
+  const [reflection, setReflection] = useState(d.reflection || '');
+  const huddleDay = habit === 'iShare' ? lastSunday(period) : '';
+  const beforeHuddle = habit === 'iShare' && localClock(clock, state.timezone).day < huddleDay;
+  const posted = (!editable && d.huddleQuestion) || state.huddleQuestion;
   const fixed = fixedIBlock(habit, attendance);
   const block = fixed
     ? null
@@ -150,7 +156,12 @@ export default function HabitForm({
       data.digitalNotes = noteMode === 'digital';
     }
     if (habit === 'iSpeak') data.answerMode = answerMode;
-    if (habit === 'iShare') data.sharingAttempts = JSON.parse(data.sharingAttempts || '[]');
+    if (habit === 'iShare') {
+      data.sharingAttempts = JSON.parse(data.sharingAttempts || '[]');
+      data.questionVersion = posted?.publishedAt;
+      if (posted) data.answerMode = answerMode;
+      if (!posted || answerMode !== 'written') delete data.attachmentIds;
+    }
     const support = {
       kind: data.careKind,
       recipient: data.careRecipient,
@@ -459,7 +470,7 @@ export default function HabitForm({
                       new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(grandTotal / 100)}</p>
                   </>
                 )}
-                {canAttach && (
+                {canAttach && habit !== 'iShare' && (
                   <CardAttachment
                     habit={habit}
                     subject={subject}
@@ -581,21 +592,28 @@ export default function HabitForm({
                 )}
                 {habit === 'iShare' && (
                   <>
-                    <SharingAttempts data={d} />
-                    <h3>Sharing Huddle and Reflection</h3>
-                    <label>
-                      Monthly huddle attendance
-                      <select name="attendance" defaultValue={d.attendance || 'No'}>
-                        <option>Yes</option>
-                        <option>No</option>
-                      </select>
-                    </label>
-                    <p className="question">{(!editable && d.huddleQuestion?.text) || state.huddleQuestion?.text || 'An admin has not published this month’s Huddle question yet.'}</p>
-                    <label>
-                      Reflection
-                      <textarea name="reflection" maxLength={12000} defaultValue={d.reflection} required={Boolean(state.huddleQuestion)} />
-                    </label>
-                    <small className="muted">Use an alias when a full name is unnecessary.</small>
+                    <fieldset>
+                      <legend>iAct 1 · Sharing Attempt</legend>
+                      <SharingAttempts data={d} />
+                    </fieldset>
+                    <fieldset>
+                      <legend>iAct 2 · Sharing Huddle Question</legend>
+                      {posted ? <>
+                        <p className="question">{posted.text}</p>
+                        <label>Reflection format
+                          <select value={answerMode} disabled={uploading} onChange={e => setAnswerMode(e.target.value)}>
+                            <option value="digital">Digital answer</option>
+                            <option value="written">Written answer (picture)</option>
+                          </select>
+                        </label>
+                        {answerMode === 'digital' ? <label>Reflection
+                          <textarea rows={5} name="reflection" maxLength={12000} value={reflection}
+                            onChange={e => setReflection(e.target.value)} required />
+                        </label> : <CardAttachment habit={habit} subject={subject} disabled={busy || !editable}
+                          attachments={attachments} onChange={setAttachments} onUploading={setUploading}
+                          label="Upload a picture of your written reflection" required />}
+                      </> : <p className="muted">You can answer here once an admin posts this month’s question.</p>}
+                    </fieldset>
                   </>
                 )}
                 {![
@@ -630,6 +648,29 @@ export default function HabitForm({
                   <strong>iLog</strong>
                   <p>Save your completion for this period</p>
                 </div>
+                {habit === 'iShare' && <fieldset>
+                  <legend>Sharing Huddle · Last Sunday ({huddleDay})</legend>
+                  {beforeHuddle && <p>Save your work as a draft. Record attendance and submit on {huddleDay}.</p>}
+                  <label>Attendance
+                    <select name="attendance" required disabled={beforeHuddle}
+                      value={attendance} onChange={e => setAttendance(e.target.value)}>
+                      <option value="">Choose attendance</option>
+                      {['Yes','No'].includes(attendance) && <option disabled value={attendance}>Previous response · {attendance}</option>}
+                      {huddleAttendance.map(item => <option key={item}>{item}</option>)}
+                    </select>
+                  </label>
+                  {attendance === 'Absent' && <>
+                    <label>Reason for absence
+                      <select name="reason" value={absenceReason} required onChange={e => setAbsenceReason(e.target.value)}>
+                        <option value="">Choose a reason</option>
+                        {huddleReasons.map(item => <option key={item}>{item}</option>)}
+                      </select>
+                    </label>
+                    {absenceReason === 'Other' && <label>Please specify
+                      <textarea name="absenceDetails" required maxLength={500} defaultValue={d.absenceDetails} />
+                    </label>}
+                  </>}
+                </fieldset>}
                 {!cardWasAbsent(habit, { attendance }) && <div className="form-grid">
                   {!fixed && (
                     <label>
@@ -698,7 +739,7 @@ export default function HabitForm({
                   >
                     Save draft
                   </button>}
-                  <button className="button primary" disabled={busy || uploading}>
+                  <button className="button primary" disabled={busy || uploading || beforeHuddle}>
                     <Check size={17} />
                     {busy ? 'Saving…' : 'Submit activity'}
                   </button>

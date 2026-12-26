@@ -8,6 +8,7 @@ export async function GET() {
     const huddles = await query("SELECT 1 FROM settings WHERE key='sharing-huddles:dec-2026-v1'");
     const history = await query("SELECT 1 FROM settings WHERE key='stellifrag:historical-card-credit:v1'");
     return Response.json({ status: 'ok' }, { headers: {
+      'X-iStellify-iShare': 'reflection-photo',
       'X-iStellify-Huddles': huddles.rows.length ? 'applied' : 'pending',
       'X-iStellify-StelliCheck-Scope': 'assigned-group',
       'X-iStellify-History-Unlock': 'date-range',

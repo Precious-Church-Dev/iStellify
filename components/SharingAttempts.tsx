@@ -31,7 +31,7 @@ export default function SharingAttempts({ data }: { data: Record<string, any> })
       ? { ...row, details: { ...row.details, [field]: value } } : row));
 
   return <>
-    <h3>Sharing the Word of God</h3>
+    <p>Log each attempt to share the Word of God. Use an alias when a full name is unnecessary.</p>
     <p role="status">{attempts.length} sharing {attempts.length === 1 ? 'attempt' : 'attempts'}</p>
     <input name="sharingAttempts" type="hidden" value={JSON.stringify(attempts.map((row) => row.details))} />
     {attempts.map(({ id, details }, index) => (

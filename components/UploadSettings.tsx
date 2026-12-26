@@ -67,7 +67,7 @@ export default function UploadSettings({
           >
             {UPLOAD_CARDS.map((name) => (
               <option key={name} value={name}>
-                {name === 'StelliLife' ? 'StelliLife habits' : name}
+                {name === 'iShare' ? 'iShare · Written reflections' : name === 'StelliLife' ? 'StelliLife habits' : name}
               </option>
             ))}
           </select>
