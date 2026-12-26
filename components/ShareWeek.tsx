@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { weekStart } from '@/lib/domain';
-import { addDays } from '@/lib/cards';
+import { shareMonth, canEditWeek, type WeekRecord } from '@/lib/ishare';
+import './share-month.css';
+
 import { withinBudget } from '@/lib/ishare';
 import SharingAttempts from './SharingAttempts';
 
@@ -17,33 +18,194 @@ export function Timing({
   const within = withinBudget(plan, minutes, done);
   return <p role="status">Within planned time · {within === null ? '—' : within ? 'Yes' : 'No'}</p>;
 }
+
+type Props = {
+  date: string;
+  today: string;
+  subject: string;
+  act: (b: any) => Promise<any>;
+  onDirty: (dirty: boolean) => void;
+};
+function monthName(date: string, short = false) {
+  return new Date(date + 'T12:00:00Z').toLocaleDateString(
+    'en-US',
+    short
+      ? { month: 'short', timeZone: 'UTC' }
+      : { month: 'long', year: 'numeric', timeZone: 'UTC' },
+  );
+}
 export function ShareWeek({
+  records,
+  goal,
+  ...props
+}: Props & { records: WeekRecord[]; goal: string | null }) {
+  const { date, today, act, subject, onDirty } = props;
+  const m = shareMonth(date, today, records);
+  const [open, setOpen] = useState(m.weeks.find((w) => w.current)?.start || '');
+  const [dirty, mark] = useState(false),
+    [saving, setSaving] = useState(false),
+    [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [hours, setHours] = useState(goal || '');
+  const locked = date.slice(0, 7) !== today.slice(0, 7);
+  const updateDirty = (v: boolean) => {
+    mark(v);
+    onDirty(v);
+  };
+  return (
+    <section className="share-month">
+      <h3>Section 1 · Sharing attempts</h3>
+      <form
+        className="share-goal"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setErr('');
+          setSaving(true);
+          try {
+            await act({ action: 'shareGoal', date: today, subject, hours });
+          } catch (e) {
+            setErr((e as Error).message);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <label>
+          iBlock 1 · Hours per week
+          <input
+            type="number"
+            step="0.01"
+            min="0.01"
+            max="168"
+            placeholder="1.5"
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+            disabled={locked || saving}
+            required
+          />
+        </label>
+        {!locked && (
+          <button disabled={saving || hours === goal || loading} className="button secondary">
+            {saving ? 'Saving…' : 'Save commitment'}
+          </button>
+        )}
+      </form>
+      {err && (
+        <p role="alert" className="error">
+          {err}
+        </p>
+      )}
+      {!locked && <small>Applies to unsubmitted weeks and carries forward each month.</small>}
+      <h4>{monthName(date)}</h4>
+      <div className="share-stats">
+        {[
+          ['Attempts', m.count],
+          ['Seeds planted', m.seeds],
+          ['Fruits borne', m.fruit],
+          ['Time spent', Math.floor(m.minutes / 60) + 'h ' + (m.minutes % 60) + 'm'],
+          ['Weeks active', m.active + '/' + m.elapsed],
+        ].map(([k, v]) => (
+          <span key={k}>
+            <strong>{v}</strong>
+            {k}
+          </span>
+        ))}
+      </div>
+      <p className="muted">
+        Totals include submitted weeks. A week counts as active with at least one attempt.
+      </p>
+      <div className="share-line share-head">
+        <span>Week</span>
+        <span>Attempts</span>
+        <span>Spent / Plan (min)</span>
+        <span>Status</span>
+      </div>
+      {m.weeks.map(({ start, end, current, future, record }) => {
+        const plan =
+          (record?.submitted || locked ? record?.data.hours : goal) || record?.data.hours || '';
+        const d = record?.data;
+        const expanded = start === open;
+        const status = future
+          ? 'Upcoming'
+          : record?.submitted
+            ? d?.attempted === 'Yes'
+              ? 'Completed'
+              : 'No attempt'
+            : record
+              ? 'Draft'
+              : current
+                ? 'Current'
+                : 'Not logged';
+        return (
+          <div key={start}>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              disabled={future || loading}
+              className="share-line share-trigger"
+              data-current={current}
+              onClick={() => {
+                if (dirty && !confirm('Discard unsaved changes for this week?')) return;
+                updateDirty(false);
+                setOpen(expanded ? '' : start);
+              }}
+            >
+              <strong>
+                {expanded ? '▾' : '▸'} {monthName(start, true)} {Number(start.slice(-2))}–
+                {Number(end.slice(-2))}
+              </strong>
+              <span>{d?.sharingAttempts.length ?? '—'}</span>
+              <span>
+                {d?.minutes || (record?.submitted ? '0' : '—')} /{' '}
+                {plan ? Math.round(Number(plan) * 60) : '—'}
+              </span>
+              <span>{status}</span>
+            </button>
+            {expanded && (
+              <WeekEditor
+                {...props}
+                onDirty={updateDirty}
+                date={start}
+                record={record}
+                hours={plan}
+                pending={setLoading}
+                blocked={saving || (!record?.submitted && hours !== (goal || ''))}
+              />
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+function WeekEditor({
   onDirty,
   record,
   date,
   today,
   subject,
   act,
-}: {
-  onDirty: (value:boolean)=>void;
-  record: any;
-  date: string;
-  today: string;
-  subject: string;
-  act: (b: any) => Promise<any>;
+  hours,
+  pending,
+  blocked,
+}: Props & {
+  record?: WeekRecord;
+  hours: string;
+  pending: (value: boolean) => void;
+  blocked: boolean;
 }) {
-  const d = record?.data || {};
-  const [hours, setHours] = useState(d.hours || ''),
-    [minutes, setMinutes] = useState(d.minutes || ''),
+  const d = record?.data || ({} as Partial<WeekRecord['data']>);
+  const [minutes, setMinutes] = useState(d.minutes || ''),
     [attempted, setAttempted] = useState(d.attempted || ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const start = weekStart(date),
-    locked = start !== weekStart(today);
+  const locked = !canEditWeek(date, today);
   return (
     <form
-      onChange={()=>onDirty(true)}
-      onClick={e=>{if((e.target as HTMLElement).closest('button[type="button"]'))onDirty(true)}}
+      onChange={() => onDirty(true)}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('button[type="button"]')) onDirty(true);
+      }}
       onSubmit={async (e) => {
         e.preventDefault();
         const draft =
@@ -51,6 +213,12 @@ export function ShareWeek({
         const rows = JSON.parse(
           String(new FormData(e.currentTarget).get('sharingAttempts') || '[]'),
         );
+        if (blocked || (!hours && !draft)) {
+          setError('Save your weekly commitment above first.');
+          return;
+        }
+        const journal = String(new FormData(e.currentTarget).get('journal') || '');
+        pending(true);
         setBusy(true);
         setError('');
         try {
@@ -60,40 +228,18 @@ export function ShareWeek({
             subject,
             version: record?.version,
             draft,
-            data: { hours, minutes, attempted, sharingAttempts: rows },
+            data: { journal, hours, minutes, attempted, sharingAttempts: rows },
           });
           onDirty(false);
         } catch (err) {
           setError((err as Error).message);
         } finally {
+          pending(false);
           setBusy(false);
         }
       }}
     >
-      <h3>Section 1 · Weekly sharing</h3>
-      <p>
-        {start} – {addDays(start, 6)} ·{' '}
-        {record?.submitted ? 'Submitted' : record ? 'Draft' : 'Not started'}
-      </p>
       <fieldset className="card-form-fields" disabled={locked || busy}>
-        <section className="card-phase">
-          <aside>iBlock 1</aside>
-          <div>
-            <label>
-              Hours planned for sharing this week
-              <input
-                type="number"
-                min="0.01"
-                step="0.01"
-                max="168"
-                placeholder="e.g. 1.5"
-                required
-                value={hours}
-                onChange={(e) => setHours(e.target.value)}
-              />
-            </label>
-          </div>
-        </section>
         <section className="card-phase">
           <aside>iAct 1</aside>
           <div>
@@ -133,6 +279,10 @@ export function ShareWeek({
                   : 'Choose Yes or No above.'}
               </p>
             )}
+            <label>
+              Journal (optional)
+              <textarea name="journal" rows={2} maxLength={4000} defaultValue={d.journal} />
+            </label>
             {error && (
               <p className="error" role="alert">
                 {error}

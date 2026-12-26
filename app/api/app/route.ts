@@ -1,5 +1,5 @@
 import { includesScreenshotImage } from '@/lib/upload-destinations';
-import { weeklyError, monthlyTimingError, withinBudget, huddleError, huddleRelease, visibleHuddle } from '@/lib/ishare';
+import { shareStart, canEditWeek, weeklyError, monthlyTimingError, withinBudget, huddleError, huddleRelease, visibleHuddle } from '@/lib/ishare';
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
 import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
@@ -247,6 +247,12 @@ export async function GET(req: Request) {
           'question:' + cardPeriod('iSpeak', day),
         ])
       )[0]?.value || null;
+    const monthStart=day.slice(0,7)+'-01';
+    const shareWeeks=await run("SELECT to_char(week_start,'YYYY-MM-DD') AS start,data,submitted,version FROM ishare_weeks WHERE member_id=$1 AND week_start >= $2::date AND week_start < $2::date + interval '1 month' ORDER BY week_start",[subject.id,monthStart]);
+    const shareGoal=(await run(`SELECT COALESCE(
+      (SELECT hours FROM ishare_goals WHERE member_id=$1 AND month_start <= $2::date ORDER BY month_start DESC LIMIT 1),
+      (SELECT data->>'hours' FROM ishare_weeks WHERE member_id=$1 AND week_start < $2::date + interval '1 month' AND data->>'hours' <> '' ORDER BY week_start DESC LIMIT 1)
+    ) AS hours`,[subject.id,monthStart]))[0].hours;
     const scheduledHuddle = (await run('SELECT value FROM settings WHERE key=$1', [
       'huddle:' + cardPeriod('iShare', day),
     ]))[0]?.value || null;
@@ -286,7 +292,7 @@ export async function GET(req: Request) {
       life: await lifeSnapshot(subject.id, today, subject.id === user.id && subject.tag !== 'StelliKids'),
       iBlocks: await loadIBlocks(subject.id),
       question,
-      shareWeek: (await run('SELECT data,submitted,version FROM ishare_weeks WHERE member_id=$1 AND week_start=$2',[subject.id,weekStart(day)]))[0] ?? null,
+      shareWeeks, shareGoal, shareWeek: shareWeeks.find(row=>row.start===shareStart(day))??null,
       huddleQuestion: visibleHuddle(scheduledHuddle, day.slice(0, 7), churchDate()),
       digitalINote: Boolean((await run('SELECT digital_inote FROM members WHERE id=$1', [subject.id]))[0]?.digital_inote),
       admin: admin
@@ -343,15 +349,22 @@ export async function POST(req: Request) {
       (await run('SELECT timezone FROM members WHERE id=$1', [subject.id]))[0]?.timezone ||
       'Asia/Manila';
     const localToday = localClock(new Date(), zone).day;
+    if(b.action==='shareGoal'){
+      if(subject.tag==='StelliKids'||!validDay(b.date)||!canEditWeek(b.date,localToday))fail('Choose the current month.')
+      const error=weeklyError({hours:b.hours,attempted:'No',sharingAttempts:[]},false)
+      if(error)fail(error)
+      await query('INSERT INTO ishare_goals(member_id,month_start,hours) VALUES($1,$2,$3) ON CONFLICT(member_id,month_start) DO UPDATE SET hours=excluded.hours',[subject.id,localToday.slice(0,7)+'-01',b.hours])
+      return Response.json({ok:true,message:'Weekly commitment saved.'})
+    }
     if(b.action==='shareWeek'){
-      if(subject.tag==='StelliKids'||!validDay(b.date)||b.date>localToday||weekStart(b.date)!==weekStart(localToday))fail('Choose the current week.')
+      if(subject.tag==='StelliKids'||!validDay(b.date)||!canEditWeek(b.date,localToday))fail('Choose a week that has started this month.')
       const data=b.data
       if(!data||typeof data!=='object'||Array.isArray(data))fail('Invalid attempt.')
       const error=weeklyError(data,!!b.draft)
       if(error)fail(error)
       if(data.attempted!=='Yes')delete data.minutes
       data.within=withinBudget(Number(data.hours)*60,data.minutes,data.attempted==='Yes')
-      const args=[subject.id,weekStart(b.date),JSON.stringify(data),!b.draft]
+      const args=[subject.id,shareStart(b.date),JSON.stringify(data),!b.draft]
       const saved=await run(b.version?
         'UPDATE ishare_weeks SET data=$3, submitted=$4, version=version+1 WHERE member_id=$1 AND week_start=$2 AND version=$5 AND (NOT submitted OR $4) RETURNING version':
         'INSERT INTO ishare_weeks(member_id,week_start,data,submitted) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING version',

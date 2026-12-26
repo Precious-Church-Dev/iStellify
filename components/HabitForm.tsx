@@ -233,7 +233,7 @@ export default function HabitForm({
           </button>
         </header>
         {habit==='iShare'?<>
-          <ShareWeek onDirty={setWeekDirty} record={state.shareWeek} subject={subject} act={act} date={date} today={state.today}/>
+          <ShareWeek onDirty={setWeekDirty} key={subject+period} records={state.shareWeeks||[]} goal={state.shareGoal} subject={subject} act={act} date={date} today={state.today}/>
           <h3>Section 2 · Monthly Sharing Huddle</h3>
           <p>{period} · {existing?.status || 'Not started'}</p>
         </>:<StelliLightSchedule habit={habit} zone={state.timezone}

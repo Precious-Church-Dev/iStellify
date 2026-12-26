@@ -280,3 +280,10 @@ CREATE TABLE IF NOT EXISTS ishare_weeks (
   version INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY(member_id,week_start)
 );
+
+CREATE TABLE IF NOT EXISTS ishare_goals (
+  member_id TEXT REFERENCES members(id),
+  month_start DATE NOT NULL,
+  hours TEXT NOT NULL,
+  PRIMARY KEY(member_id,month_start)
+);

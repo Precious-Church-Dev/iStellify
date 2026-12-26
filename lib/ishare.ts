@@ -1,3 +1,4 @@
+import { weekStart } from './domain.ts';
 import { addDays, lastSunday } from './cards.ts';
 
 export const huddleAttendance = ['Attended Online', 'Attended On-Site', 'Absent'];
@@ -64,6 +65,11 @@ function minutes(value: unknown, max = 1440) {
   );
 }
 export function weeklyError(data: Record<string, any>, draft: boolean) {
+  if (
+    data.journal !== undefined &&
+    (typeof data.journal !== 'string' || data.journal.length > 4000)
+  )
+    return 'Keep the journal under 4,000 characters.';
   const rows = data.sharingAttempts;
   if (!Array.isArray(rows) || rows.length > 50) return 'Record up to 50 attempts.';
   if (!draft || data.hours) {
@@ -123,4 +129,53 @@ export function monthlyTimingError(d: Record<string, any>, posted: boolean, draf
   d.sessionWithin = withinBudget(d.sessionPlan, d.sessionMinutes, attended);
   d.duration = Number(d.reflectionMinutes || 0) + Number(d.sessionMinutes || 0);
   d.completedOnTime = (!posted || d.reflectionWithin === true) && d.sessionWithin === true;
+}
+
+export type WeekRecord = {
+  start: string;
+  submitted: boolean;
+  version: number;
+  data: {
+    hours: string;
+    minutes?: string;
+    attempted?: string;
+    journal?: string;
+    sharingAttempts: { outcome: string }[];
+  };
+};
+export function shareStart(day: string) {
+  const sunday = weekStart(day);
+  return sunday.slice(0, 7) === day.slice(0, 7) ? sunday : day.slice(0, 7) + '-01';
+}
+export function canEditWeek(day: string, today: string) {
+  return day <= today && day.slice(0, 7) === today.slice(0, 7);
+}
+export function shareMonth(day: string, today: string, records: WeekRecord[]) {
+  const month = day.slice(0, 7);
+  const weeks = [];
+  for (let start = month + '-01'; start.startsWith(month); ) {
+    const next = addDays(weekStart(start), 7);
+    let end = addDays(next, -1);
+    while (!end.startsWith(month)) end = addDays(end, -1);
+    const record = records.find((r) => r.start === start);
+    weeks.push({
+      start,
+      end,
+      record,
+      current: start <= today && today <= end,
+      future: start > today,
+    });
+    start = next;
+  }
+  const submitted = weeks.filter((w) => w.record?.submitted && !w.future);
+  const attempts = submitted.flatMap((w) => w.record!.data.sharingAttempts);
+  return {
+    weeks,
+    count: attempts.length,
+    seeds: attempts.filter((a) => a.outcome === 'Seeded').length,
+    fruit: attempts.filter((a) => a.outcome === 'Bear').length,
+    minutes: submitted.reduce((sum, w) => sum + Number(w.record!.data.minutes || 0), 0),
+    active: submitted.filter((w) => w.record!.data.attempted === 'Yes').length,
+    elapsed: weeks.filter((w) => !w.future).length,
+  };
 }

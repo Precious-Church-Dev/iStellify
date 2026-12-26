@@ -1,0 +1,79 @@
+.share-month {
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 20px;
+}
+.share-goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.share-goal label {
+  margin: 0;
+  flex: 1 1 160px;
+}
+.share-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 8px;
+}
+.share-stats span {
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 12px;
+}
+.share-stats strong {
+  display: block;
+  font-size: 18px;
+}
+.share-line {
+  display: grid;
+  grid-template-columns: 1.25fr 0.85fr 1.3fr 1fr;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 4px;
+  padding: 12px 6px;
+  font-size: 13px;
+}
+.share-head {
+  font-size: 11px;
+  font-weight: bold;
+}
+.share-trigger {
+  background: var(--surface);
+  color: inherit;
+  border: 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.share-trigger[data-current='true'] {
+  box-shadow: inset 3px 0 var(--green);
+}
+.share-trigger[aria-expanded='true'] {
+  background: #4389791c;
+}
+.share-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.share-month .card-phase {
+  margin: 10px 0;
+}
+@media (max-width: 520px) {
+  .share-line {
+    font-size: 11px;
+    padding: 12px 3px;
+    grid-template-columns: 1.4fr 0.85fr 1.1fr 1fr;
+    overflow-wrap: anywhere;
+  }
+  .share-head {
+    font-size: 10px;
+  }
+  .share-stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

@@ -108,3 +108,47 @@ test('Monthly reflection and attendance have independent outcomes and time budge
   assert.ok(monthlyTimingError({ ...month, sessionMinutes: '' }, true, false));
   assert.equal(monthlyTimingError({}, false, true), undefined);
 });
+import { shareMonth, shareStart, canEditWeek } from '../lib/ishare.ts';
+test('Weeks are clipped to each calendar month, including leap days and six rows', () => {
+  const dec = shareMonth('2026-12-26', '2026-12-26', []);
+  assert.deepEqual(
+    dec.weeks.map((w) => [w.start.slice(-2), w.end.slice(-2)]),
+    [
+      ['01', '05'],
+      ['06', '12'],
+      ['13', '19'],
+      ['20', '26'],
+      ['27', '31'],
+    ],
+  );
+  assert.equal(dec.weeks.filter((w) => w.current).length, 1);
+  assert.equal(shareStart('2027-01-02'), '2027-01-01');
+  assert.equal(shareMonth('2028-02-01', '2028-02-01', []).weeks.at(-1)?.end, '2028-02-29');
+  assert.equal(shareMonth('2026-08-01', '2026-08-01', []).weeks.length, 6);
+  assert.equal(canEditWeek('2026-12-01', '2026-12-26'), true);
+  assert.equal(canEditWeek('2026-11-30', '2026-12-26'), false);
+  assert.equal(canEditWeek('2026-12-27', '2026-12-26'), false);
+});
+test('Summaries count submitted attempts, outcomes and time, excluding drafts and other months', () => {
+  const row = {
+    start: '2026-12-01',
+    version: 1,
+    submitted: true,
+    data: {
+      hours: '2',
+      minutes: '85',
+      attempted: 'Yes',
+      sharingAttempts: [{ outcome: 'Bear' }, { outcome: 'Seeded' }],
+    },
+  };
+  const m = shareMonth('2026-12-26', '2026-12-26', [
+    row,
+    { ...row, start: '2026-12-06', submitted: false },
+    { ...row, start: '2026-11-29' },
+    { ...row, start: '2026-12-13', data: { hours: '2', attempted: 'No', sharingAttempts: [] } },
+  ]);
+  assert.deepEqual(
+    [m.active, m.elapsed, m.minutes, m.seeds, m.fruit, m.count],
+    [1, 4, 85, 1, 1, 2],
+  );
+});
