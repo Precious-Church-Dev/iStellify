@@ -1,3 +1,4 @@
+import { applyLifeAdjustment } from './life-adjustment-20261226.mjs';
 import { applyHuddles } from './huddles-dec2026.mjs';
 import { migrate, database, query, transaction } from '../lib/db.mjs';
 import { submissionStars } from '../lib/card-blocks.ts';
@@ -76,6 +77,9 @@ for (const { id } of affected) {
   });
 }
 await transaction(applyHuddles);
+if (process.env.RENDER && process.env.DATABASE_URL) {
+  await transaction(applyLifeAdjustment);
+}
 console.log('Database schema ready.');
 const db = await database();
 if (db.end) await db.end();
