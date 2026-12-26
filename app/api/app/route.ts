@@ -1,3 +1,4 @@
+import { includesScreenshotImage } from '@/lib/upload-destinations';
 import { weeklyError, monthlyTimingError, withinBudget, huddleError, huddleRelease, visibleHuddle } from '@/lib/ishare';
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
 import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
@@ -811,6 +812,7 @@ export async function POST(req: Request) {
         if (data.extraActions !== undefined)
           data.extraActions = additionalActions(data.extraActions).join('\n');
         const id = log?.id || token();
+        const fileTypes: string[] = [];
         for (const attachmentId of [...attachmentIds].sort()) {
           const attachment = (
             await db.query(
@@ -824,6 +826,7 @@ export async function POST(req: Request) {
             (attachment.upload_habit && attachment.upload_habit !== habit)
           )
             fail('Attachment is unavailable for this card.');
+          fileTypes.push(attachment.mime);
           if (habit === 'iShare' && !['image/jpeg','image/png','image/webp','image/heic'].includes(attachment.mime))
             fail('Upload a picture of your written reflection.');
           if (
@@ -834,6 +837,8 @@ export async function POST(req: Request) {
           )
             fail('Upload the required file from this card.');
         }
+        if (!b.draft && habit === 'iTithes' && attachmentRequirement(habit, data) && !includesScreenshotImage(fileTypes))
+          fail('Upload a transaction screenshot. A PDF alone cannot be used.');
         if (log) {
           await db.query(
             'INSERT INTO log_versions(id,log_id,version,data,status,actor_id) VALUES($1,$2,$3,$4,$5,$6)',

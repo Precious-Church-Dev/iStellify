@@ -25,6 +25,7 @@ export default function CardAttachment({
   label?: string;
   required?: boolean;
 }) {
+  const imagesOnly = habit === 'iShare' || (habit === 'iTithes' && required);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
@@ -114,13 +115,13 @@ export default function CardAttachment({
         <input
           type="file"
           multiple
-          accept={habit === 'iShare' ? 'image/png,image/jpeg,image/webp,image/heic,.heic' : 'image/png,image/jpeg,image/webp,image/heic,application/pdf,.heic'}
+          accept={imagesOnly ? 'image/png,image/jpeg,image/webp,image/heic,.heic' : 'image/png,image/jpeg,image/webp,image/heic,application/pdf,.heic'}
           disabled={disabled || busy || attachments.length >= MAX_CARD_ATTACHMENTS}
           onChange={async (event) => {
             const input = event.currentTarget;
             const files = Array.from(input.files || []);
             if (!files.length) return;
-            if (habit === 'iShare' && files.some(file => !/^image\/(png|jpeg|webp|heic)$/.test(file.type) && !/\.heic$/i.test(file.name))) {
+            if (imagesOnly && files.some(file => !/^image\/(png|jpeg|webp|heic)$/.test(file.type) && !/\.heic$/i.test(file.name))) {
               setError('Choose a JPEG, PNG, WebP or HEIC picture.');
               input.value = '';
               return;

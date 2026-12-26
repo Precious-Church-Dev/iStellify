@@ -133,7 +133,7 @@ export default function HabitForm({
       ? 'Upload written iNote'
       : habit === 'iSpeak'
         ? 'Upload written answer'
-        : habit === 'iTithes' ? 'Upload transaction evidence (optional)' : undefined;
+        : habit === 'iTithes' ? (requiredUpload ? 'Upload transaction screenshot (required)' : 'Upload transaction evidence (optional)') : undefined;
   let grandTotal: number | undefined;
   if (habit === 'iTithes') {
     try {

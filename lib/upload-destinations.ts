@@ -24,6 +24,8 @@ export function linkToDriveFolder(id: string) {
 }
 
 export function attachmentRequirement(habit: string, data: Record<string, unknown>) {
+  if (habit === 'iTithes' && ['E-Wallet', 'Bank Transfer'].includes(String(data.method)))
+    return 'Upload a transaction screenshot before submitting.';
   if (habit === 'iNote' && data.noteMode === 'written')
     return 'Upload your written iNote before submitting.';
   if (habit === 'iSpeak' && data.answerMode === 'written')
@@ -32,4 +34,8 @@ export function attachmentRequirement(habit: string, data: Record<string, unknow
 
 export function acceptsAttachment(habit: string) {
   return !RESTRICTED_ATTACHMENT_CARDS.includes(habit);
+}
+
+export function includesScreenshotImage(types: string[]) {
+  return types.some(type => ['image/jpeg', 'image/png', 'image/webp', 'image/heic'].includes(type));
 }
