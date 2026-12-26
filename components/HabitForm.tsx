@@ -21,7 +21,7 @@ import {
 } from '@/lib/card-blocks';
 import IBlockPanel from './IBlockPanel';
 import CardAttachment from './CardAttachment';
-import SharingAttempts from './SharingAttempts';
+import { ShareWeek, Timing } from './ShareWeek';
 import StelliLightSchedule from './StelliLightSchedule';
 import { acceptsAttachment, attachmentRequirement } from '@/lib/upload-destinations';
 import { cents } from '@/lib/domain';
@@ -110,6 +110,12 @@ export default function HabitForm({
   const huddleDay = habit === 'iShare' ? lastSunday(period) : '';
   const beforeHuddle = habit === 'iShare' && localClock(clock, state.timezone).day < huddleDay;
   const posted = (!editable && d.huddleQuestion) || state.huddleQuestion;
+  const [weekDirty,setWeekDirty]=useState(false)
+  const [answered,setAnswered]=useState(d.answered || (d.reflection || attachments.length?'Yes':''))
+  const [times,setTimes]=useState<Record<string,string>>(d)
+  function timeField(key:string,label:string){
+    return <label>{label}<input type="number" min="1" max="1440" required name={key} value={times[key]??''} onChange={e=>setTimes({...times,[key]:e.target.value})}/></label>
+  }
   const fixed = fixedIBlock(habit, attendance);
   const block = fixed
     ? null
@@ -137,6 +143,7 @@ export default function HabitForm({
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if(weekDirty && !confirm("Saving the monthly card closes iShare. Discard unsaved weekly changes?")) return;
     setBusy(true);
     setError('');
     const draft =
@@ -157,10 +164,10 @@ export default function HabitForm({
     }
     if (habit === 'iSpeak') data.answerMode = answerMode;
     if (habit === 'iShare') {
-      data.sharingAttempts = JSON.parse(data.sharingAttempts || '[]');
+      delete data.plannedDuration; delete data.plannedTime; delete data.plannedWindowMinutes;
       data.questionVersion = posted?.publishedAt;
-      if (posted) data.answerMode = answerMode;
-      if (!posted || answerMode !== 'written') delete data.attachmentIds;
+      if (posted && answered==='Yes') data.answerMode = answerMode;
+      if (!posted || answered!=='Yes' || answerMode !== 'written') delete data.attachmentIds;
     }
     const support = {
       kind: data.careKind,
@@ -176,7 +183,7 @@ export default function HabitForm({
     if (habit === 'iRate' && ['prayer', 'counsel'].includes(support.kind)) data.supportRequested = support.kind;
     try {
       if (!draft && requiredUpload && !cardAttachmentIds(data).length) throw Error(requiredUpload);
-      if (!draft && !cardWasAbsent(habit, data)) {
+      if (habit !== 'iShare' && !draft && !cardWasAbsent(habit, data)) {
         if (fixed) {
           if (typeof data.completedOnTime !== 'boolean')
             throw Error('Answer Yes or No for ' + habit + ' timing.');
@@ -225,28 +232,30 @@ export default function HabitForm({
             <X />
           </button>
         </header>
-        <StelliLightSchedule habit={habit} zone={state.timezone}
+        {habit==='iShare'?<>
+          <ShareWeek onDirty={setWeekDirty} record={state.shareWeek} subject={subject} act={act} date={date} today={state.today}/>
+          <h3>Section 2 · Monthly Sharing Huddle</h3>
+          <p>{period} · {existing?.status || 'Not started'}</p>
+        </>:<StelliLightSchedule habit={habit} zone={state.timezone}
           temporaryUnlock={hasTemporaryLightAccess(habit, date, clock, state.timezone)}
-          automaticReview={SERVANT_VERIFIED_CARDS.includes(habit) && !state.scope.some(isFcgCareGroup)} />
+          automaticReview={SERVANT_VERIFIED_CARDS.includes(habit) && !state.scope.some(isFcgCareGroup)} />}
         {habit === 'iPraise' && <figure className="panel stelli-reference">
           <figcaption><strong>StelliSeen</strong><p>Make sure that you are visible during online worship for iPraise Verification by Servants.</p></figcaption>
           <Image src="/assets/StelliSeen.jpeg" width={1376} height={768}
             alt="Online worship examples showing clear framing and lighting compared with cropped or backlit participants." />
         </figure>}
-        <IBlockPanel habit={habit} state={state} clock={clock} act={act} />
+        {habit!=='iShare' && <IBlockPanel habit={habit} state={state} clock={clock} act={act} />}
         <form onSubmit={submit}>
           {existing?.correction_feedback && (
             <p className="review-answer"><strong>Auditor feedback</strong> {existing.correction_feedback}</p>
           )}
           <fieldset className="card-form-fields" disabled={!editable}>
             {habit === 'iShare' ? <>
-              <section className="card-phase" aria-label="iAct 1 · Sharing Attempt">
-                <aside>iAct 1</aside>
-                <div>
-                  <h3>Sharing Attempt</h3>
-                  <SharingAttempts data={d} />
-                </div>
-              </section>
+              <section className="card-phase"><aside>iBlock 2</aside><div>
+                <h3>Plan your time</h3>
+                {timeField('reflectionPlan','Question and reflection · planned minutes')}
+                {timeField('sessionPlan','Huddle session · planned minutes')}
+              </div></section>
               <section className="card-phase" aria-label="iAct 2 · Sharing Huddle Question">
                 <aside>iAct 2</aside>
                 <div>
@@ -254,7 +263,8 @@ export default function HabitForm({
                   <p className="muted">Question opens Saturday, {huddleRelease(period)} (Manila time). No sharing attempt required.</p>
                       {posted ? <>
                         <p className="question">{posted.text}</p>
-                        <label>Reflection format
+                        <label>Did you answer the question?<select required name="answered" value={answered} disabled={uploading} onChange={e=>setAnswered(e.target.value)}><option value="">Choose Yes or No</option><option>Yes</option><option>No</option></select></label>
+                        {answered==='Yes'&&<><label>Reflection format
                           <select value={answerMode} disabled={uploading} onChange={e => setAnswerMode(e.target.value)}>
                             <option value="digital">Digital answer</option>
                             <option value="written">Written answer (picture)</option>
@@ -265,7 +275,7 @@ export default function HabitForm({
                             onChange={e => setReflection(e.target.value)} required />
                         </label> : <CardAttachment habit={habit} subject={subject} disabled={busy || !editable}
                           attachments={attachments} onChange={setAttachments} onUploading={setUploading}
-                          label="Upload a picture of your written reflection" required />}
+                          label="Upload a picture of your written reflection" required />}</>}
                       </> : <p className="muted">This month’s question is not available yet. Reopen the card after publication.</p>}
                 </div>
               </section>
@@ -645,15 +655,19 @@ export default function HabitForm({
               </div>
             </div>}
             <div className="card-phase">
-              <aside>iLog</aside>
+              <aside>{habit==='iShare'?'iLog 2':'iLog'}</aside>
               <div>
                 <div className="ibal-label">
                   <span>3</span>
-                  <strong>iLog</strong>
+                  <strong>{habit==='iShare'?'iLog 2':'iLog'}</strong>
                   <p>Save your completion for this period</p>
                 </div>
                 {habit === 'iShare' && <fieldset>
                   <legend>Sharing Huddle · Last Sunday ({huddleDay})</legend>
+                  {posted&&answered==='Yes'&&<>
+                    {timeField('reflectionMinutes','Actual minutes spent answering')}
+                    <Timing plan={times.reflectionPlan} minutes={times.reflectionMinutes} done/>
+                  </>}
                   {beforeHuddle && <p>Save your work as a draft. Record attendance and submit on {huddleDay}.</p>}
                   <label>Attendance
                     <select name="attendance" required disabled={beforeHuddle}
@@ -663,6 +677,10 @@ export default function HabitForm({
                       {huddleAttendance.map(item => <option key={item}>{item}</option>)}
                     </select>
                   </label>
+                  {!beforeHuddle&&huddleAttendance.slice(0,2).includes(attendance)&&<>
+                    {timeField('sessionMinutes','Actual minutes attending the huddle')}
+                    <Timing plan={times.sessionPlan} minutes={times.sessionMinutes} done/>
+                  </>}
                   {attendance === 'Absent' && <>
                     <label>Reason for absence
                       <select name="reason" value={absenceReason} required onChange={e => setAbsenceReason(e.target.value)}>
@@ -675,7 +693,7 @@ export default function HabitForm({
                     </label>}
                   </>}
                 </fieldset>}
-                {!cardWasAbsent(habit, { attendance }) && <div className="form-grid">
+                {habit!=='iShare' && !cardWasAbsent(habit, { attendance }) && <div className="form-grid">
                   {!fixed && (
                     <label>
                       iBlock A · Actual minutes
@@ -741,11 +759,11 @@ export default function HabitForm({
                     formNoValidate
                     disabled={busy || uploading}
                   >
-                    Save draft
+                    {habit==='iShare'?'Save monthly draft':'Save draft'}
                   </button>}
                   <button className="button primary" disabled={busy || uploading || beforeHuddle}>
                     <Check size={17} />
-                    {busy ? 'Saving…' : 'Submit activity'}
+                    {busy ? 'Saving…' : habit==='iShare'?'Submit month':'Submit activity'}
                   </button>
                 </div>
               </div>
@@ -755,7 +773,7 @@ export default function HabitForm({
         <div className="card-unlock-bar">
           <p className="fine-print">
             {titheCorrection ? 'Open for auditor-requested correction'
-              : editable ? 'Submission window open' : 'Locked / read-only'} · {period} ·{' '}
+              : beforeHuddle && editable ? 'Monthly drafts open · submit on ' + huddleDay : editable ? 'Submission window open' : 'Locked / read-only'} · {period} ·{' '}
             {state.timezone}
           </p>
           {existing && <button type="button" className="text-button" disabled={busy || uploading ||
@@ -767,7 +785,7 @@ export default function HabitForm({
                 onSaved();
               } catch (failure) { setError((failure as Error).message); }
               finally { setBusy(false); }
-            }}>Remove card entry</button>}
+            }}>{habit==='iShare'?'Remove monthly entry':'Remove card entry'}</button>}
           <button className="text-button" onClick={() => setUnlock(!unlock)}>
             Request Unlock
           </button>

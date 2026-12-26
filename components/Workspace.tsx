@@ -510,7 +510,7 @@ export default function Workspace() {
         <div>
           <h3>{title || habit}</h3>
           <p>{names[habit] || 'A small step toward a meaningful goal'}</p>
-          {schedule && <small className="muted">{schedule.window}</small>}
+          {habit==='iShare' ? <small className="muted">Weekly · {s.shareWeek?.submitted?'Submitted':s.shareWeek?'Draft':'Not started'}<br/>Monthly · {log?.status || 'Not started'}</small> : schedule && <small className="muted">{schedule.window}</small>}
           {streak && <small className="life-streak-label">Streak {streak.current} · Best {streak.longest} · Next in {streak.next} days</small>}
         </div>
         <div className="habit-bottom">

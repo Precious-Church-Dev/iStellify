@@ -271,3 +271,12 @@ CREATE TABLE IF NOT EXISTS stelli_bip (
   workspace JSONB NOT NULL DEFAULT '{"boards":[],"cards":[]}'::jsonb
 );
 INSERT INTO stelli_bip(singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ishare_weeks (
+  member_id TEXT REFERENCES members(id),
+  week_start DATE NOT NULL,
+  data JSONB NOT NULL,
+  submitted BOOLEAN NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(member_id,week_start)
+);

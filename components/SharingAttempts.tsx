@@ -52,10 +52,10 @@ export default function SharingAttempts({ data }: { data: Record<string, any> })
   return (
     <>
       <p>
-        Optional. Log each attempt to share the Word of God. Use an alias when a full name is
+        Log each attempt to share the Word of God. Use an alias when a full name is
         unnecessary.
       </p>
-      {!attempts.length && <p>No attempts this month? Continue to iAct 2 and iLog.</p>}
+      {!attempts.length && <p>Add an attempt below or select No above.</p>}
       <p role="status">
         {attempts.length} sharing {attempts.length === 1 ? 'attempt' : 'attempts'}
       </p>
@@ -171,7 +171,7 @@ export default function SharingAttempts({ data }: { data: Record<string, any> })
       >
         Add sharing attempt
       </button>
-      <p className="muted">Save a draft or submit iShare to keep your changes.</p>
+      <p className="muted">Save a weekly draft or submit the week to keep your changes.</p>
     </>
   );
 }

@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { churchDate } from '../lib/domain.ts';
-import { huddleError, huddleRelease, visibleHuddle } from '../lib/ishare.ts';
+import {
+  weeklyError,
+  monthlyTimingError,
+  withinBudget,
+  huddleError,
+  huddleRelease,
+  visibleHuddle,
+} from '../lib/ishare.ts';
 import { UPLOAD_CARDS } from '../lib/upload-destinations.ts';
 
 const today = '2027-02-28';
@@ -57,4 +64,47 @@ test('The monthly reflection and attendance do not depend on sharing attempts', 
   );
   assert.ok(check({ ...base, sharingAttempts: [], reflection: '' }));
   assert.ok(check({ ...base, sharingAttempts: [], attendance: '' }));
+});
+
+test('Weekly logging accepts no attempt, partial drafts, and timed attempts independently', () => {
+  const week = { hours: '1.5', attempted: 'No', sharingAttempts: [] };
+  assert.equal(weeklyError(week, false), undefined);
+  assert.equal(weeklyError({ ...week, attempted: 'Yes' }, true), undefined);
+  assert.ok(weeklyError({ ...week, attempted: 'Yes' }, false));
+  const row = {
+    sharee: 'Alias',
+    age: '24',
+    gender: 'Male',
+    type: 'Online',
+    strategy: 'Conversation',
+    concern: '',
+    outcome: 'Seeded',
+  };
+  assert.equal(
+    weeklyError({ ...week, attempted: 'Yes', sharingAttempts: [row], minutes: '90' }, false),
+    undefined,
+  );
+  assert.equal(withinBudget(90, '90', true), true);
+  assert.equal(withinBudget(90, '91', true), false);
+  assert.equal(withinBudget(90, '0', false), null);
+});
+test('Monthly reflection and attendance have independent outcomes and time budgets', () => {
+  const month: Record<string, unknown> = {
+    reflectionPlan: '15',
+    sessionPlan: '60',
+    answered: 'Yes',
+    attendance: 'Attended Online',
+    reflectionMinutes: '18',
+    sessionMinutes: '50',
+  };
+  assert.equal(monthlyTimingError(month, true, false), undefined);
+  assert.equal(month.reflectionWithin, false);
+  assert.equal(month.sessionWithin, true);
+  assert.equal(month.duration, 68);
+  assert.equal(
+    monthlyTimingError({ ...month, answered: 'No', attendance: 'Absent' }, true, false),
+    undefined,
+  );
+  assert.ok(monthlyTimingError({ ...month, sessionMinutes: '' }, true, false));
+  assert.equal(monthlyTimingError({}, false, true), undefined);
 });

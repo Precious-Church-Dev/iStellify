@@ -53,3 +53,74 @@ export function huddleRelease(month: string) {
 export function visibleHuddle<T>(question: T, month: string, today: string) {
   return today >= huddleRelease(month) ? question : null;
 }
+
+export function withinBudget(plan: unknown, spent: unknown, done: boolean) {
+  if (!done || !Number(plan) || !Number(spent)) return null;
+  return Number(spent) <= Number(plan);
+}
+function minutes(value: unknown, max = 1440) {
+  return (
+    typeof value === 'string' && /^\d+$/.test(value) && Number(value) > 0 && Number(value) <= max
+  );
+}
+export function weeklyError(data: Record<string, any>, draft: boolean) {
+  const rows = data.sharingAttempts;
+  if (!Array.isArray(rows) || rows.length > 50) return 'Record up to 50 attempts.';
+  if (!draft || data.hours) {
+    if (
+      typeof data.hours !== 'string' ||
+      !/^\d+(\.\d{1,2})?$/.test(data.hours) ||
+      Number(data.hours) <= 0 ||
+      Number(data.hours) > 168
+    )
+      return 'Plan up to 168 hours per week.';
+  }
+  if (
+    rows.some(
+      (a) =>
+        !a ||
+        typeof a !== 'object' ||
+        ['sharee', 'age', 'gender', 'type', 'strategy', 'concern', 'outcome'].some(
+          (k) => typeof a[k] !== 'string' || a[k].length > 4000,
+        ),
+    )
+  )
+    return 'Check attempt fields.';
+  if (draft) return;
+  if (!['Yes', 'No'].includes(data.attempted)) return 'Indicate whether you attempted to share.';
+  if (data.attempted === 'No') return rows.length ? 'Remove attempts or choose Yes.' : undefined;
+  if (!rows.length || !minutes(data.minutes, 10080))
+    return 'Add an attempt and enter the actual minutes spent.';
+  for (const a of rows) {
+    if (
+      !a ||
+      !String(a.sharee || '').trim() ||
+      !String(a.age ?? '').trim() ||
+      !Number.isInteger(Number(a.age)) ||
+      Number(a.age) < 0 ||
+      Number(a.age) > 130 ||
+      !String(a.gender || '').trim() ||
+      !['Online', 'In-Person'].includes(a.type) ||
+      !String(a.strategy || '').trim() ||
+      !['Seeded', 'Bear'].includes(a.outcome)
+    )
+      return 'Complete the details of each sharing attempt.';
+  }
+}
+export function monthlyTimingError(d: Record<string, any>, posted: boolean, draft: boolean) {
+  if (!posted && d.answered) return 'Wait for the question to be posted.';
+  if (!draft && (!minutes(d.reflectionPlan) || !minutes(d.sessionPlan)))
+    return 'Plan minutes for both the question and the huddle.';
+  if (!draft && posted && !['Yes', 'No'].includes(d.answered))
+    return 'Indicate whether you answered the question.';
+  const answered = posted && d.answered === 'Yes';
+  const attended = huddleAttendance.slice(0, 2).includes(d.attendance);
+  if (!draft && answered && !minutes(d.reflectionMinutes)) return 'Enter minutes spent answering.';
+  if (!draft && attended && !minutes(d.sessionMinutes)) return 'Enter minutes spent attending.';
+  if (!answered) delete d.reflectionMinutes;
+  if (!attended) delete d.sessionMinutes;
+  d.reflectionWithin = withinBudget(d.reflectionPlan, d.reflectionMinutes, answered);
+  d.sessionWithin = withinBudget(d.sessionPlan, d.sessionMinutes, attended);
+  d.duration = Number(d.reflectionMinutes || 0) + Number(d.sessionMinutes || 0);
+  d.completedOnTime = (!posted || d.reflectionWithin === true) && d.sessionWithin === true;
+}

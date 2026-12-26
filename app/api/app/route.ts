@@ -1,4 +1,4 @@
-import { huddleError, huddleRelease, visibleHuddle } from '@/lib/ishare';
+import { weeklyError, monthlyTimingError, withinBudget, huddleError, huddleRelease, visibleHuddle } from '@/lib/ishare';
 import { activeCardGrants, changeCardGrants, consumeCardGrant } from '@/lib/card-update-grants';
 import { activityRecordGrantOpen, cardChangeOpen, cardEntryChangeOpen, cardEntryGrantOpen, cardLogOpen, commitmentOccurrence } from '@/lib/card-update-policy';
 import { cardAttachmentIds, MAX_CARD_ATTACHMENTS } from '@/lib/card-attachments';
@@ -285,6 +285,7 @@ export async function GET(req: Request) {
       life: await lifeSnapshot(subject.id, today, subject.id === user.id && subject.tag !== 'StelliKids'),
       iBlocks: await loadIBlocks(subject.id),
       question,
+      shareWeek: (await run('SELECT data,submitted,version FROM ishare_weeks WHERE member_id=$1 AND week_start=$2',[subject.id,weekStart(day)]))[0] ?? null,
       huddleQuestion: visibleHuddle(scheduledHuddle, day.slice(0, 7), churchDate()),
       digitalINote: Boolean((await run('SELECT digital_inote FROM members WHERE id=$1', [subject.id]))[0]?.digital_inote),
       admin: admin
@@ -341,6 +342,22 @@ export async function POST(req: Request) {
       (await run('SELECT timezone FROM members WHERE id=$1', [subject.id]))[0]?.timezone ||
       'Asia/Manila';
     const localToday = localClock(new Date(), zone).day;
+    if(b.action==='shareWeek'){
+      if(subject.tag==='StelliKids'||!validDay(b.date)||b.date>localToday||weekStart(b.date)!==weekStart(localToday))fail('Choose the current week.')
+      const data=b.data
+      if(!data||typeof data!=='object'||Array.isArray(data))fail('Invalid attempt.')
+      const error=weeklyError(data,!!b.draft)
+      if(error)fail(error)
+      if(data.attempted!=='Yes')delete data.minutes
+      data.within=withinBudget(Number(data.hours)*60,data.minutes,data.attempted==='Yes')
+      const args=[subject.id,weekStart(b.date),JSON.stringify(data),!b.draft]
+      const saved=await run(b.version?
+        'UPDATE ishare_weeks SET data=$3, submitted=$4, version=version+1 WHERE member_id=$1 AND week_start=$2 AND version=$5 AND (NOT submitted OR $4) RETURNING version':
+        'INSERT INTO ishare_weeks(member_id,week_start,data,submitted) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING version',
+        b.version?[...args,b.version]:args)
+      if(!saved.length)fail('Weekly record changed. Refresh before saving.',409)
+      return Response.json({ok:true,message:b.draft?'Weekly draft saved.':'Weekly activity submitted.'})
+    }
     const life = await lifeAction(b, u, subject, zone);
     if (life) return life;
     if (b.action === 'uploadDestination') {
@@ -539,7 +556,14 @@ export async function POST(req: Request) {
         delete data.questionVersion;
         delete data.huddleQuestion;
         if (question) data.huddleQuestion = question;
-        const error = huddleError(data, period, localToday, Boolean(question), attachmentIds.length, Boolean(b.draft));
+        const timingError=monthlyTimingError(data,Boolean(question),!!b.draft)
+        if(timingError)fail(timingError)
+        if(data.answered!=='Yes'){
+          delete data.answerMode
+          delete data.reflection
+          if(attachmentIds.length)fail('Choose Yes to submit a reflection photo.')
+        }
+        const error = huddleError(data, period, localToday, Boolean(question) && data.answered==='Yes', attachmentIds.length, Boolean(b.draft));
         if (error) fail(error);
         if (!question) delete data.answerMode;
         if (data.answerMode === 'written') delete data.reflection;
@@ -609,19 +633,7 @@ export async function POST(req: Request) {
             Number(data.rating) > 5)
         )
           fail('Choose a rating from 1 to 5.');
-        if (habit === 'iShare') {
-          if (!Array.isArray(data.sharingAttempts) || data.sharingAttempts.length > 50)
-            fail('Record up to 50 sharing attempts.');
-          for (const attempt of data.sharingAttempts) {
-            if (!attempt || !String(attempt.sharee || '').trim() ||
-              !Number.isInteger(Number(attempt.age)) || !String(attempt.age ?? '').trim() ||
-              Number(attempt.age) < 0 || Number(attempt.age) > 130 ||
-              !String(attempt.gender || '').trim() || !['Online', 'In-Person'].includes(attempt.type) ||
-              !String(attempt.strategy || '').trim() || !['Seeded', 'Bear'].includes(attempt.outcome))
-              fail('Record the sharee details, strategy, and outcome for each attempt.');
-          }
-          data.attempts = data.sharingAttempts.length;
-        }
+
         if (habit === 'iTithes') {
           try {
             data.amounts = tithe(data);
@@ -725,6 +737,10 @@ export async function POST(req: Request) {
           delete data.plannedDuration;
           delete data.plannedTime;
           delete data.completedOnTime;
+        } else if (habit === 'iShare') {
+          // Preserve legacy monthly attempts while new weekly entries live separately.
+          data.sharingAttempts = log?.data?.sharingAttempts ?? [];
+          data.attempts = data.sharingAttempts.length;
         } else if (fixed) {
           if (!b.draft && !absent && hasTiming && typeof data.completedOnTime !== 'boolean')
             fail('Answer Yes or No for ' + habit + ' timing.');
