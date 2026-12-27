@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { query, transaction } from '@/lib/db.mjs';
 import { HttpError, requireUser, sameOrigin } from '@/lib/security';
 import { assignReferences, canUseBip, Invalid, updateBip, ministers, type Bip } from '@/lib/bip';
@@ -14,6 +15,7 @@ async function handle(req: Request) {
       if (!input || typeof input !== 'object') throw new Invalid('Invalid request.');
       workspace = await transaction(async (db: { query: typeof query }) => {
         const data: Bip = (await db.query(sql + ' FOR UPDATE')).rows[0].workspace;
+        if (input.action === 'spin') input.first = ministers[randomInt(ministers.length)];
         updateBip(data, input, user.pcm);
         await db.query('UPDATE stelli_bip SET workspace=$1 WHERE singleton', [
           JSON.stringify(data),
@@ -50,7 +52,7 @@ async function handle(req: Request) {
 }
 async function endpoint(req: Request) {
   const response = await handle(req);
-  response.headers.set('X-StelliBIP-Version', '2');
+  response.headers.set('X-StelliBIP-Version', '3');
   return response;
 }
 export { endpoint as GET, endpoint as POST };

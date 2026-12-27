@@ -1,4 +1,5 @@
 'use client';
+import StelliWheel from './StelliWheel';
 import { useEffect, useState } from 'react';
 import {
   priorities,
@@ -53,6 +54,7 @@ export default function StelliBIP() {
     [editing, setEditing] = useState<Note & { original: string }>(),
     [fromIdea, setFromIdea] = useState(false),
     [previous, setPrevious] = useState<boolean>(),
+    [wheel, setWheel] = useState(false),
     [plan, setPlan] = useState(false),
     [selected, select] = useState(''),
     [color, setColor] = useState<Note['color']>('Honey'),
@@ -101,6 +103,7 @@ export default function StelliBIP() {
     if (draft) edit({ ...draft, ...changes });
   }
   function switchBoard(next: boolean) {
+    setWheel(false);
     if (next === plan) return;
     setPrevious(plan);
     setPlan(next);
@@ -125,9 +128,9 @@ export default function StelliBIP() {
         <div className="bip-row">
           <div style={{ marginRight: 'auto' }}>
             <small>MINISTERS / StelliBIP</small>
-            <h2>{plan ? 'StelliPlan' : 'Stelli Brainstorming Ideas'}</h2>
+            <h2>{wheel ? 'StelliWheel' : plan ? 'StelliPlan' : 'Stelli Brainstorming Ideas'}</h2>
           </div>
-          {(draft || previous !== undefined) && (
+          {!wheel && (draft || previous !== undefined) && (
             <button className="button secondary" onClick={back}>
               ← Back to{' '}
               {draft ? (fromIdea ? 'StelliBI' : 'StelliP') : previous ? 'StelliP' : 'StelliBI'}
@@ -136,16 +139,25 @@ export default function StelliBIP() {
           {!draft && (
             <>
               <button
-                className={'button ' + (plan ? 'secondary' : '')}
+                className={'button ' + (wheel || plan ? 'secondary' : '')}
                 onClick={() => switchBoard(false)}
               >
                 StelliBI
               </button>
               <button
-                className={'button ' + (!plan ? 'secondary' : '')}
+                className={'button ' + (wheel || !plan ? 'secondary' : '')}
                 onClick={() => switchBoard(true)}
               >
                 StelliP · StelliPlan
+              </button>
+              <button
+                className={'button ' + (wheel ? '' : 'secondary')}
+                onClick={() => {
+                  setWheel(true);
+                  void send();
+                }}
+              >
+                StelliWheel
               </button>
             </>
           )}
@@ -159,7 +171,14 @@ export default function StelliBIP() {
           </p>
         )}
         {busy && <small role="status">Syncing…</small>}
-        {data && !plan && (
+        {data && wheel && (
+          <StelliWheel
+            draw={data.draw}
+            names={data.names}
+            spin={() => send({ action: 'spin', previous: data.draw?.id ?? '' })}
+          />
+        )}
+        {data && !wheel && !plan && (
           <>
             <div className="bip-row">
               {data.boards.map((b) => (
@@ -350,7 +369,7 @@ export default function StelliBIP() {
             )}
           </>
         )}
-        {data && plan && !draft && (
+        {data && !wheel && plan && !draft && (
           <>
             <div className="bip-row">
               <button className="button" onClick={() => edit({ ...blank, assignee: filter })}>
@@ -434,7 +453,7 @@ export default function StelliBIP() {
             </div>
           </>
         )}
-        {data && plan && draft && (
+        {data && !wheel && plan && draft && (
           <div className="bip-editor">
             <h3>{draft.id ? 'Edit' : 'New'} StelliBIPCard</h3>
             <p>

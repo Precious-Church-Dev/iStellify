@@ -44,7 +44,18 @@ export type Card = {
   comments: { author: string; body: string; at: string }[];
   version: number;
 };
-export type Bip = { boards: Board[]; cards: Card[]; counters?: Record<string, number> };
+export type Draw = { first: string; id: string; at: string; by: string };
+export function discussionOrder(first: string) {
+  const i = ministers.indexOf(first);
+  if (i < 0) throw new Invalid('Unknown minister.');
+  return [...ministers.slice(i), ...ministers.slice(0, i)];
+}
+export type Bip = {
+  draw?: Draw;
+  boards: Board[];
+  cards: Card[];
+  counters?: Record<string, number>;
+};
 export class Invalid extends Error {}
 function completionDay(value: unknown) {
   if (value === undefined || value === '') return '';
@@ -100,6 +111,16 @@ export function updateBip(data: Bip, input: Record<string, unknown>, author: str
   const card = data.cards.find((c) => c.id === input.id);
   const missing = () => new Invalid('This item changed. Refresh the board and try again.');
   switch (input.action) {
+    case 'spin':
+      if ((data.draw?.id ?? '') !== input.previous)
+        throw new Invalid('Another minister spun the wheel. Refresh to see the order.');
+      data.draw = {
+        first: choice(input.first, ministers),
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        by: author,
+      };
+      break;
     case 'board':
       data.boards.push({ id: crypto.randomUUID(), title: field(input.title, 100), notes: [] });
       break;

@@ -199,3 +199,24 @@ test('Planning priority defaults to Medium and accepts only High, Medium, Low', 
     Invalid,
   );
 });
+import { discussionOrder, ministers } from '../lib/bip.ts';
+test('StelliWheel rotates all six ministers once, starting with the selected speaker', () => {
+  for (const [i, id] of ministers.entries()) {
+    const sequence = discussionOrder(id);
+    assert.equal(sequence.length, 6);
+    assert.equal(new Set(sequence).size, 6);
+    sequence.forEach((pcm, j) => assert.equal(pcm, ministers[(i + j) % 6]));
+  }
+  assert.throws(() => discussionOrder('PCM0001'), Invalid);
+});
+test('StelliWheel rejects non-ministers and stale draws without touching boards', () => {
+  const data: Bip = { boards: [{ id: 'b', notes: [], title: 'Keep' }], cards: [] };
+  const spin = { action: 'spin', first: 'PCM0007', previous: '' };
+  assert.throws(() => updateBip(data, spin, 'PCM0001'), Invalid);
+  updateBip(data, spin, 'PCM0004');
+  assert.equal(data.draw?.first, 'PCM0007');
+  assert.throws(() => updateBip(data, spin, 'PCM0003'), Invalid);
+  updateBip(data, { ...spin, previous: data.draw?.id, first: 'PCM0002' }, 'PCM0003');
+  assert.equal(data.draw?.first, 'PCM0002');
+  assert.equal(data.boards[0].title, 'Keep');
+});
