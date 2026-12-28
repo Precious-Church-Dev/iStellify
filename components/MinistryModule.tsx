@@ -413,7 +413,7 @@ export default function MinistryModule({
             </p>
           )}
           {tab === 'careCheck' && data.selected && canPublish && checkSections.includes('care') &&
-            <StelliCheck key={data.selected} section="care" initialGroup={data.selected} />}
+            <StelliCheck admin={state.user.roles.includes('admin')} key={data.selected} section="care" initialGroup={data.selected} />}
           {tab === 'careBoard' && data.selected && <StelliCareBoard key={data.selected} group={data.selected} />}
           {tab === 'appointments' && data.selected && <StellAppoint key={data.selected} group={data.selected}
             editable={data.canAppoint} members={data.members} appointments={data.appointments}

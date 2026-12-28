@@ -287,3 +287,13 @@ CREATE TABLE IF NOT EXISTS ishare_goals (
   hours TEXT NOT NULL,
   PRIMARY KEY(member_id,month_start)
 );
+
+CREATE TABLE IF NOT EXISTS care_review_windows (
+  servant_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  period DATE NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  opened_by TEXT NOT NULL REFERENCES members(id),
+  PRIMARY KEY(servant_id,group_id,period),
+  FOREIGN KEY(servant_id,group_id) REFERENCES memberships(member_id,group_id) ON DELETE CASCADE
+);

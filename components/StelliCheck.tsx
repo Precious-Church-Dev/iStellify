@@ -17,7 +17,9 @@ type Finance = {
   groupVerified: boolean; churchVerified: boolean;
   count: number; reconciled: number; amounts: Record<string, number>;
 };
-type Snapshot = { section: CheckSection; period: string; groups: CheckGroup[]; group: CheckGroup | null } & (
+type Snapshot = {
+  servants?: {id:string; name:string; pcm:string; expires_at:string|null}[];
+  extension?: string|null; section: CheckSection; period: string; groups: CheckGroup[]; group: CheckGroup | null } & (
   { section: 'tithes'; finance: Finance | null } |
   { section: 'care' | 'family' | 'share'; rows: Activity[]; elevatedShare?: boolean }
 );
@@ -42,6 +44,7 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState('');
   const [screenshots, setScreenshots] = useState<Record<string, File>>({});
+  const [hours,setHours] = useState(24);
   const [onlyActionable, setOnlyActionable] = useState(false);
   const period = section === 'share' ? month : week;
   const chosenGroup = selection[section];
@@ -89,7 +92,7 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
         delete next[key];
         return next;
       });
-      setStatus(action.action === 'shareAudit' ? 'Audit setting saved.' : 'Verification saved.');
+      setStatus(action.action === 'careWindow' ? (action.hours ? 'Extra verification time granted.' : 'Extra verification time closed.') : action.action === 'shareAudit' ? 'Audit setting saved.' : 'Verification saved.');
       setRefresh((value) => value + 1);
     } catch (failure) {
       setError((failure as Error).message);
@@ -271,6 +274,33 @@ export default function StelliCheck({ sections = [], section, onSection, onBack,
           Needs my verification ({pendingCount})
         </label>
       )}
+      {data?.section === 'care' && data.group && <>
+        <button type="button" className="button secondary" disabled={!!busy}
+          onClick={()=>setRefresh(value=>value+1)}>Refresh verification</button>
+        {data.extension && <p role="status">Extra verification time until {new Date(data.extension).toLocaleString()}.</p>}
+        {admin && data.servants && <details key={data.group.group_id+period} className="panel">
+          <summary style={{cursor:'pointer'}}><strong>Reopen verification for servants</strong></summary>
+          <p>{data.group.name} · {week} – {addDays(week,6)}</p>
+          <p>Only missed reviews whose deadlines have passed can reopen. Existing decisions stay in place.</p>
+          <label>Extra time from now
+            <select value={hours} disabled={!!busy} onChange={e=>setHours(Number(e.target.value))}>
+              {[1,6,24,48].map(h=><option key={h} value={h}>{h} {h===1?'hour':'hours'}</option>)}
+            </select>
+          </label>
+          {!data.servants.length && <p>No active servants assigned to this Care Group.</p>}
+          {data.servants.map(person=><div key={person.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10,padding:'12px 0',borderTop:'1px solid var(--line)'}}>
+            <div style={{flex:'1 1 190px'}}><strong>{person.name}</strong> · {person.pcm}
+              {person.expires_at&&<div>Open until {new Date(person.expires_at).toLocaleString()}</div>}
+            </div>
+            <button type="button" className="button primary" disabled={!!busy} onClick={()=>{
+              if(confirm('Set extra verification time for '+person.name+' in '+data.group?.name+' for the week of '+week+' to '+hours+' hours from now?'))
+                void update(person.id,{action:'careWindow',servant:person.id,hours});
+            }}>{person.expires_at?'Reset duration':'Reopen verification'}</button>
+            {person.expires_at&&<button type="button" className="button secondary" disabled={!!busy}
+              onClick={()=>void update(person.id,{action:'careWindow',servant:person.id,hours:0})}>Close early</button>}
+          </div>)}
+        </details>}
+      </>}
       {admin && data?.section === 'share' && <label className="check-card">
         <input type="checkbox" checked={data.elevatedShare} disabled={Boolean(busy)}
           onChange={(event) => void update('share-audit', { action: 'shareAudit', enabled: event.target.checked })} />

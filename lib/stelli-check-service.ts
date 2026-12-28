@@ -5,7 +5,7 @@ import { saveDriveAttachment } from './drive-storage';
 import { STELLI_SEEN_UPLOAD, uploadDestinationKey } from './upload-destinations';
 import { attachmentMime } from './upload-policy';
 import { query } from './db.mjs';
-import { type Membership, type Person } from './domain';
+import { isAdmin, type Membership, type Person } from './domain';
 import { audit, digest, HttpError } from './security';
 import {
   activityCheckAccess, assignedCheckGroups, checkOversight, CHECK_ACTIVITIES, inActivityGroup, tithesStage,
@@ -75,8 +75,31 @@ async function checkLogs(db: Db, section: ActivitySection, period: string, membe
 
 function itemKey(member: string, habit: string) { return member + ':' + habit; }
 
-function activityReviewOpen(entry: CheckLog, now: Date) {
+async function reviewExtension(db: Db, servant:string, group:string, period:string, lock=false) {
+  const result=await db.query(
+    "SELECT expires_at FROM care_review_windows WHERE servant_id=$1 AND group_id=$2 AND period=$3 AND expires_at>clock_timestamp()" + (lock?' FOR SHARE':''),
+    [servant,group,period]);
+  return result.rows[0]?.expires_at ?? null;
+}
+
+export async function changeReviewWindow(db:Db,user:Person,group:string,period:string,servant:string,hours:number) {
+  if(!isAdmin(user))throw new HttpError(403,'Administrator access required.');
+  if(![0,1,6,24,48].includes(hours))throw new HttpError(400,'Choose a review duration.');
+  const assigned=await db.query(
+    "SELECT m.id FROM members m JOIN memberships s ON s.member_id=m.id JOIN groups g ON g.id=s.group_id WHERE m.active AND m.id=$1 AND s.group_id=$2 AND g.kind='care' AND 'servant'=ANY(s.roles) FOR SHARE OF s",
+    [servant,group]);
+  if(!assigned.rows.length)throw new HttpError(403,'Choose an active servant assigned to this Care Group.');
+  if(hours)await db.query(`INSERT INTO care_review_windows(servant_id,group_id,period,expires_at,opened_by)
+    VALUES($1,$2,$3,clock_timestamp()+make_interval(hours=>$4::int),$5)
+    ON CONFLICT(servant_id,group_id,period) DO UPDATE SET expires_at=excluded.expires_at,opened_by=excluded.opened_by`,
+    [servant,group,period,hours,user.id]);
+  else await db.query('DELETE FROM care_review_windows WHERE servant_id=$1 AND group_id=$2 AND period=$3',[servant,group,period]);
+  await audit(user.id,hours?'care.review.reopen':'care.review.close',servant,{group,period,hours},db);
+}
+
+function activityReviewOpen(entry: CheckLog, now: Date, extension?:string) {
   const phase = reviewPhase(entry.habit, entry.period, 'leader', now, entry.timezone);
+  if (phase === 'locked' && extension && new Date(extension)>now) return true;
   return phase === 'open' || phase === 'corrections' ||
     (phase !== 'unavailable' && Date.parse(String(entry.grace_expires_at ?? '')) > now.getTime());
 }
@@ -90,6 +113,12 @@ export async function activitySnapshot(
       WHERE s.group_id=$1 AND m.active ORDER BY m.name,m.pcm`, [group.group_id]),
     shareAuditEnabled(db),
   ]);
+  const care = !board && section==='care';
+  const extension=care ? await reviewExtension(db,user.id,group.group_id,period):null;
+  const servants=care && isAdmin(user) ? (await db.query(`
+    SELECT m.id,m.name,m.pcm,w.expires_at FROM memberships s JOIN members m ON m.id=s.member_id
+    LEFT JOIN care_review_windows w ON w.servant_id=s.member_id AND w.group_id=s.group_id AND w.period=$2 AND w.expires_at>now()
+    WHERE s.group_id=$1 AND m.active AND 'servant'=ANY(s.roles) ORDER BY m.name,m.pcm`,[group.group_id,period])).rows : undefined;
   const people = roster.rows as Omit<CheckMember, 'groups'>[];
   const ids = people.map((person) => person.id);
   const [groups, logs, votes] = await Promise.all([
@@ -127,7 +156,7 @@ export async function activitySnapshot(
       const vote = votesByItem.get(key);
       const progress = entries.length ? vote?.total ?? 0 : 0;
       const eligible = !board && access.verify && Boolean(entries.length) && !vote?.voted && progress < access.target;
-      const open = eligible && activityReviewOpen(entries[0], now);
+      const open = eligible && activityReviewOpen(entries[0], now, extension);
       const details = !board && (access.verify || checkOversight(user)) ? entries[0]?.data : undefined;
       const digitalNote = details?.note;
       const notes = digitalNote ? BSM_FIELDS.flatMap(({ label, legacy }, index) => {
@@ -151,7 +180,7 @@ export async function activitySnapshot(
         evidenceVersion: entries.length === 1 ? entries[0].version : null,
       };
     }));
-  return { rows, elevatedShare };
+  return { rows, elevatedShare, servants, extension };
 }
 
 export async function verifyActivity(
@@ -170,7 +199,8 @@ export async function verifyActivity(
   const logs = await checkLogs(db, section, period, [member], group);
   const entry = logs.find((log) => log.habit === habit);
   if (!entry) throw new HttpError(409, 'There is no submission to verify in this group.');
-  if (!activityReviewOpen(entry, new Date())) throw new HttpError(403, 'This review window is closed.');
+  const extension=section==='care'?await reviewExtension(db,user.id,groupId,period,true):null;
+  if (!activityReviewOpen(entry, new Date(),extension)) throw new HttpError(403, 'This review window is closed.');
   if (evidenceVersion !== undefined && evidenceVersion !== entry.version)
     throw new HttpError(409, 'The submission changed. Reload and review the current evidence.');
   if (!approved && (section !== 'care' || habit === 'iRate'))

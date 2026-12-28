@@ -6,7 +6,7 @@ import {
   checkActivitySection, checkOversight, checkSections, type CheckSection,
 } from '@/lib/stelli-check';
 import {
-  activitySnapshot, availableCheckGroups, financeSnapshot, verifyActivity, verifyFinance,
+  changeReviewWindow, activitySnapshot, availableCheckGroups, financeSnapshot, verifyActivity, verifyFinance,
 } from '@/lib/stelli-check-service';
 
 function periodFor(section: CheckSection, input: unknown) {
@@ -91,6 +91,14 @@ export async function POST(request: Request) {
         throw new HttpError(400, 'Screenshots are available for UnSeen iPraise decisions.');
     } else {
       body = await request.json();
+    }
+    if(body.action==='careWindow'){
+      if(!isAdmin(user))throw new HttpError(403,'Administrator access required.');
+      if(body.section!=='care'||typeof body.period!=='string'||typeof body.group!=='string'||typeof body.servant!=='string')
+        throw new HttpError(400,'Choose a Care Group, week and servant.');
+      const period=periodFor('care',body.period);
+      await transaction((db:{query:typeof query})=>changeReviewWindow(db,user,body.group,period,body.servant,body.hours));
+      return Response.json({ok:true});
     }
     if (body.action === 'shareAudit') {
       if (!isAdmin(user)) throw new HttpError(403, 'Administrator access required.');
